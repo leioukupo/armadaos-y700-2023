@@ -249,6 +249,79 @@ python3 tools/build_runtime.py --config configs/tb323fu_unified_defconfig --out 
 ；`build_runtime.py` 会拒绝未定义符号并写 `validation.json`（`hardware_tested: false`）。
 **离线构建通过只说明编译链接成立，不代表真机验收。**
 
+## R1a 已落地的代码（离线完成，未上机）
+
+轮次拆细了一次：**R1a 只读设备树并把事实打出来，不写任何 MMIO**；真正去 claim 时钟、
+读 trim 是 R1b。理由很直接——SM8850P 的 GCC 寄存器表还没有从 vendor 源码转录出来，
+在没核实偏移之前往 QUP 的时钟寄存器写值就是拿启动冒险。
+
+新增/改动都在 `devices/lenovo-tb323fu/boot/kshim-success-source/`：
+
+| 文件 | 内容 |
+|---|---|
+| `src/include/nvt_dev.h` | NT36536 的线协议契约（页寻址、读写位、EVENT_MAP、RESET_STATE、host-download 寄存器），全部来自补丁 0164 |
+| `src/include/nvt_spi.h`、`src/drivers/nvt_spi.c` | 协议驱动：`set_page` / `read_bytes`（按 0x80 边界自动翻页）/ `read_u24` / `reset_state` / `probe_identity`；总线是函数指针，主机测试可以用假总线 |
+| `src/include/touch_nvt.h`、`src/dt/touch_nvt.c` | 设备树读取：SE 基址、cs、`spi-max-frequency`、INT/RESET 脚（kaanapali 线性 TLMM 规则）、pinctrl 状态里的脚名、GCC clock id；外加 `kshim_nvt_report()` 回显 |
+| `src/Kconfig` | `KSHIM_TOUCH` 改成伞形开关，下面 `KSHIM_TOUCH_ST_FTM5`（默认 y，保持既有行为）、`KSHIM_TOUCH_NVT_SPI`、`KSHIM_TOUCH_NVT_PROBE_ONLY`（默认 y） |
+| `CMakeLists.txt` | 按 FTM5 / NVT 分别选择源文件 |
+| `src/core/platform.c` | `nvt_probe_report()`：PROBE_ONLY 时在菜单启动前回显 DT 事实；Novatek 机型上跳过 FTM5 认领 |
+| `configs/tb323fu_touch_r1_defconfig` | 独立实验配置，**没有动** `tb323fu_unified_defconfig`，出货配置保持不变 |
+| `tests/nvt_test.c` | 协议编码、RESET_STATE 判定、线性 TLMM 地址、假总线身份探测（全 0 / 全 FF 必须判"没有芯片"）、翻页读取、以及一份 baldur 形状合成设备树的解析断言 |
+
+合成树上 `kshim_nvt_report()` 的输出形态（就是 R1a 要在板子上看到的东西）：
+
+```
+nvt dt se=1a80000+4000 cs=0
+nvt dt hz=4800000 pen=1 bus=qcom,spi-geni-qcom
+nvt dt int=158 addr=f19e004
+nvt dt rst=none
+nvt dt pin0=158:ts-int-default-state
+nvt dt pin1=66:ts-reset-default-state
+nvt dt clocks=2
+nvt dt clk0=132 se
+nvt dt clk1=133 ahb
+nvt dt gcc=100000+14000 (not touched)
+```
+
+`rst=none` 是有意的：TB323FU 的触摸节点只声明 `irq-gpios`，复位脚只存在于 pinctrl 状态名里
+（`ts-reset-default-state` → `gpio66`），所以 `pin0`/`pin1` 两行才是复位线的真正来源。
+`clocks=` 那两行就是 R1b 需要的输入——板子上真实 ID 是几，跑一次 R1a 就知道。
+
+## 本地构建工作区（不需要实机，也不需要往构建机搬文件）
+
+移植期绝大多数验证是离线的：编 runtime、跑主机测试。本机 `/root/y700-build` 就是为这个建的，
+结构与 comfyui 一致，`local-setup.sh` 可重复执行：
+
+```sh
+/root/y700-build/local-setup.sh                       # 快照 -> 工作树 + 固定依赖 + venv
+cd /root/y700-build/kshim/src && export PATH="$PWD/build-venv/bin:$PATH"
+python3 tools/build_runtime.py --config configs/tb323fu_unified_defconfig --out build/baseline-local --jobs 8
+python3 tools/build_runtime.py --config configs/tb323fu_touch_r1_defconfig --out build/touch-r1 --jobs 8
+cmake -S tests -B build/host-tests -G Ninja && cmake --build build/host-tests -j 8 && ctest --test-dir build/host-tests
+```
+
+环境要求，其中两条会以最奇怪的方式失败：
+
+- apt 需要 `cmake ninja-build device-tree-compiler rsync python3-venv g++-aarch64-linux-gnu binutils-aarch64-linux-gnu`
+  （`tests/CMakeLists.txt` 用 `find_program(DTC_EXECUTABLE dtc REQUIRED)`）。
+- **Python 必须 ≥ 3.12**：`ports/crdk/prepare.py` 调 `tar.extractall(..., filter="data")`，
+  3.11 下直接 `TypeError`，报出来是 "Cannot prepare pinned CrDK and verified patches"。
+  本机用 `uv python install 3.12` + `uv venv --python 3.12 build-venv` 解决。
+- 本地 aarch64 gcc 与构建机版本不同（本机 12.2，comfyui 13.3），**产物 sha 不会相同**；
+  要对照可复现性就在 comfyui 上编（基线 4 MiB 已在两处各自 PASS：comfyui `68da8b53…`）。
+
+测试环境的已知差异：`-DKSHIM_TEST_MENU_STYLE=STAR_CHART` 时 `lvgl_test` 与 `lvgl_hdk_test` 会失败
+（`KSHIM_UI_CONFIRM_DURATION_MS` 断言），用默认 FLAT 风格跑就通过；这不是移植引入的。
+
+写这套测试时踩到的 `dt_*` / libfdt 规则（下次别再猜）：
+
+- `dt_reg()` 不接受"没有 ranges 就是恒等映射"：simple-bus 必须显式给 `ranges`（空属性 = 恒等）。
+- `dt_specifier()` 严格按 cell 数解析，夹具里 `fdt_setprop` 的长度必须是数组元素个数，
+  复用一块 scratch buffer 时写 `sizeof(blob)` 会把多余垃圾 cell 塞进属性里。
+- `compatible` 是 NUL 分隔的字符串列表，不是 `char *[]`。
+- 断言失败在 ASan 下会刷出上 G 的 `DEADLYSIGNAL`；调试时用 `ASAN_OPTIONS=handle_segv=0`，
+  诊断写 `stderr`（stdout 在 abort 前不会刷新）。
+
 ## 代码怎么到构建机（分支暂不推远端期间）
 
 `y700-gen5` 现在只存在于本机，GitHub 上那份还停在 `2605ebca`，所以 **comfyui 不能靠 `git pull`

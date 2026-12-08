@@ -12,7 +12,8 @@
 | 轮 | 日期 | 目标 | runtime sha256 | 槽 / 回读 | 证据摘录 | 判定 | commit |
 |---|---|---|---|---|---|---|---|
 | R0 | 2026-12-08 | 基线：无触摸 `tb323fu_unified_defconfig` 编译通过且恰为 4 MiB | `68da8b5318f0c2235164920bde1fe354949aeb33243ffbf0f35e0f5f2118147e` | 未刷（无实机） | `tb323fu_unified_defconfig: PASS (4 MiB; no undefined symbols)`，`build/baseline/kShimC.bin` size=4194304 | PASS（离线） | 本机 `y700-gen5`，未推远端 |
-| R1 | | 认领 SPI19 SE + pinmux + clock，读 chip ver / trim | | | `kshim: nvt stage=… id=…` | | |
+| R1a | | 解析设备树并回显事实，**不写任何 MMIO**（`tb323fu_touch_r1_defconfig`，PROBE_ONLY） | | 未刷（无实机） | 本地：runtime PASS 4 MiB + `nvt_test` PASS；板子日志 PENDING | 离线 PASS / 上机 PENDING | 本机 `y700-gen5` |
+| R1b | | 认领 SPI19 SE + pinmux + clock，读 chip ver / trim | | | `kshim: nvt stage=… id=…` | 阻塞：缺 SM8850P GCC 表 | |
 | R2 | | 复位脉冲（gpio66）+ int（gpio158），读 FWINFO 与 x_max/y_max | | | `nvt: fwinfo …` | | |
 | R3 | | host-download `novatek_ts_fw.bin`，等 `st=a3` | | | `nvt: dl step=… err=0` / `run st=a3 polls=…` | | |
 | R4 | | 20 ms 轮询报告窗 → 触点 → 菜单可点 | | | `nvt: live … good=…` + `tch#` raw/nat/ptr | | |
@@ -34,6 +35,8 @@
 | chip ver / trim | R1 | |
 | 超采样系数与 x_max / y_max | R2 | |
 | SM8850P 上 GENI SE 的 DMA 是否可用（SM8475 必须 PIO） | R3（先 PIO） | |
+| **SM8850P / kaanapali 的 GCC clock 寄存器表**（`gcc-kaanapali.c` + `qcom,gcc-kaanapali.h` 不在仓库里） | R1a 回显 id，R1b 之前必须补表 | |
+| 运行时设备树里 SPI 控制器的真实 compatible 字符串 | R1a | |
 | 触摸矩阵轴向（是否又是 270°） | R5 | |
 | 加 248 KB 固件后 4 MiB 槽位余量 | R3 | |
 

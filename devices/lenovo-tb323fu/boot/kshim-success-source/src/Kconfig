@@ -157,8 +157,35 @@ endmenu
 
 menu "Touch input"
     config KSHIM_TOUCH
-        bool "Enable DT-selected ST FTM5 touch input"
+        bool "Enable DT-selected touch input for the menu"
         default n
+
+    config KSHIM_TOUCH_ST_FTM5
+        bool "ST FTM5 controller (I2C GENI)"
+        depends on KSHIM_TOUCH
+        default y
+        help
+          The generation this launcher has driven on hardware since the HDK and
+          Sun/Xin panels. Keep it enabled unless the board is a Novatek SPI panel.
+
+    config KSHIM_TOUCH_NVT_SPI
+        bool "Novatek NT36xxx controller (SPI GENI)"
+        depends on KSHIM_TOUCH
+        default n
+        help
+          TB323FU ("baldur") puts an NT36536 behind a GENI SPI serial engine.
+          The controller needs a host-download before it reports anything, so
+          this path is bring-up work in progress, not a shipping feature.
+
+    config KSHIM_TOUCH_NVT_PROBE_ONLY
+        bool "Novatek: report the device tree facts, do not drive the bus"
+        depends on KSHIM_TOUCH_NVT_SPI
+        default y
+        help
+          Round one of the bring-up: print the serial engine, pins, SPI speed and
+          GCC clock ids the firmware device tree names, and touch nothing else.
+          The SM8850P GCC register map is not transcribed yet, so claiming those
+          clocks is a boot-hanging risk until it is verified.
 endmenu
 
 menu "Multicore"

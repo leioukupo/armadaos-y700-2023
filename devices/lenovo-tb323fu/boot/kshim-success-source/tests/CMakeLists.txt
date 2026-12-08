@@ -87,13 +87,16 @@ kshim_test(hdk8250_touch_platform_test hdk8250_touch_platform_test.c)
 kshim_test(touch_test touch_test.c "${KSHIM_ROOT}/src/drivers/touch.c")
 kshim_test(st_ftm5_test st_ftm5_test.c "${KSHIM_ROOT}/src/drivers/st_ftm5.c" "${KSHIM_ROOT}/src/drivers/touch.c")
 
+kshim_test(nvt_test nvt_test.c "${KSHIM_ROOT}/src/drivers/nvt_spi.c")
+target_link_libraries(nvt_test PRIVATE kshim_dt)
+
 add_library(kshim_dt STATIC
     "${KSHIM_ROOT}/src/dt/memory_overlay.c"
     "${KSHIM_ROOT}/lib/libfdt/fdt_overlay.c"
 
     "${KSHIM_ROOT}/src/dt/probe.c"
     "${KSHIM_ROOT}/src/dt/dt.c" "${KSHIM_ROOT}/src/dt/device_info.c" "${KSHIM_ROOT}/src/dt/initrd.c" "${KSHIM_ROOT}/src/dt/handoff.c" "${KSHIM_ROOT}/src/dt/handoff_reservations.c" "${KSHIM_ROOT}/src/dt/spmi.c"
-    "${KSHIM_ROOT}/src/dt/gpio.c" "${KSHIM_ROOT}/src/dt/touch.c" "${KSHIM_ROOT}/src/dt/console.c"
+    "${KSHIM_ROOT}/src/dt/gpio.c" "${KSHIM_ROOT}/src/dt/touch.c" "${KSHIM_ROOT}/src/dt/console.c" "${KSHIM_ROOT}/src/dt/touch_nvt.c"
     "${KSHIM_ROOT}/src/dt/splash.c"
     "${KSHIM_ROOT}/lib/libfdt/fdt.c" "${KSHIM_ROOT}/lib/libfdt/fdt_check.c"
     "${KSHIM_ROOT}/lib/libfdt/fdt_ro.c" "${KSHIM_ROOT}/lib/libfdt/fdt_rw.c"

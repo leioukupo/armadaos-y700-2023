@@ -9,6 +9,9 @@
 #include <psci.h>
 #include <kshim_mmu.h>
 #include <st_ftm5.h>
+#if CONFIG_KSHIM_TOUCH_NVT_SPI
+#include <touch_nvt.h>
+#endif
 #include <kshim_lvgl_os.h>
 #include <kshim_console.h>
 #include <timer.h>
@@ -435,9 +438,26 @@ static int touch_quiesce(void)
     TouchAttempted = TouchReady = 0;
     return 0;
 }
+#if CONFIG_KSHIM_TOUCH_NVT_SPI
+/* Bring-up round one: describe the controller the firmware device tree names and
+ * write nothing. The GCC clock ids printed here are the input the next round
+ * needs before any serial engine is claimed. */
+static void nvt_probe_report(const struct kshim_resources *r)
+{
+    struct kshim_nvt_board board;
+    int status = kshim_dt_touch_nvt(r->fdt, &board);
+    printf("nvt dt status %d\n", status);
+    if (!status) kshim_nvt_report(&board);
+}
+#endif
+
 static void start_touch(struct kshim_resources *r)
 {
     if (r->touch_status) return;
+#if CONFIG_KSHIM_TOUCH_NVT_SPI
+    /* A Novatek panel is not an FTM5 panel: the FTM5 driver must not claim it. */
+    return;
+#endif
     /* Only the FTM5 generation has a runtime driver; unsupported generations
      * fall back to the volume-key menu without touching MMIO. */
     if (r->touch.generation != 5) return;
@@ -534,6 +554,9 @@ static int start_menu(const void *fdt)
     if (keys) kshim_lvgl_set_status(&Lvgl, KSHIM_STR_KEYS_UNAVAIL);
 #endif
 #if CONFIG_KSHIM_TOUCH
+#if CONFIG_KSHIM_TOUCH_NVT_SPI && CONFIG_KSHIM_TOUCH_NVT_PROBE_ONLY
+    nvt_probe_report(r);
+#endif
     start_touch(r);
 #endif
     LastTime = get_current_time();
