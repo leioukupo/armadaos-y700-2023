@@ -1,0 +1,255 @@
+# Y700 五代 kShimC 菜单触摸（移植记录）
+
+目标：让 TB323FU 的 STAR_CHART 启动菜单可以用手指点选要启动的系统，而不只依赖实体音量键 + Power。
+本页记录移植的事实基础、协议契约、shim 侧缺口、上机轮次计划和红线。**当前状态：尚未实现，未上机。**
+
+相关入口：[五代设备文档](../README.md)、[五代引导构建](../boot/star-chart-build/README.md)、
+[kShimC 快照](../boot/kshim-success-source/README.md)、[依赖准备](../boot/kshim-success-source/DEPENDENCIES.md)。
+
+## 现状（代码侧）
+
+| 事实 | 位置 |
+|---|---|
+| 五代 runtime 配置里触摸是关的 | `configs/tb323fu_unified_defconfig` 中 `# CONFIG_KSHIM_TOUCH is not set` |
+| 现有触摸驱动只有 ST FTM5（I2C GENI） | `src/drivers/st_ftm5.c`、`src/dt/touch.c` 的 `kshim_dt_touch()` 只匹配 `st,fts` |
+| Kconfig 里只有一个总开关 | `src/Kconfig`：`config KSHIM_TOUCH`（"Enable DT-selected ST FTM5 touch input"） |
+| 菜单侧的触摸落点已存在 | `src/ui/lvgl_port.c` 的 `kshim_lvgl_touch`，`src/core/platform.c` 的 `start_touch` / `menu_frame` / `touch_quiesce` |
+| 共享触摸核（旋转、多点、emit）已存在 | `src/drivers/touch.c` + `src/include/touch.h` |
+| GENI SPI 主机在 CrDK 补丁层里已有 | `ports/crdk/patches/0002-freestanding-resources.patch`：`CR_GENI_SPI`、`struct CrSpiSegment`、`CrGeniSpiTransfer` |
+
+也就是说：**UI 落点和触摸核不用重写，缺的是"五代这颗触摸屏的 DT 解析 + 控制器驱动 + SM8850P 的引脚/时钟表"。**
+
+## 历史与丢失说明（重要）
+
+Y700 二代（TB320FC / SM8475）的菜单触摸是**做过并上机验证过**的，但那份实现**只存在于构建机
+`comfyui:/srv/y700/kshim-gen2/src`**，从未进入 Freedom 仓库，也没有推到任何 Git 远端。该目录已被清理，
+以下四处都确认没有副本：Freedom 仓库全部 ref 的历史、`sunflower2333/kShimC`（main / feature/2610 /
+integrate/2610-kernel-split / tb323fu-offline-bringup）、GitHub 代码检索、其余已接入主机。
+
+已确认丢失的源码文件（来自 `/root/y700-tools/kshim-c58-export.py` 的清单）：
+
+- `src/drivers/nvt_spi.c`
+- `src/include/nvt_dev.h`
+- `src/core/platform.c` 中的 NVT 段（`nvt_touch_start`、50 Hz 轮询、`nvt#NN` 日志、handoff 收尾）
+- `tests/nvt_frame_test.c`
+
+幸存的**知识**（本页与记忆库已合并收录）：
+
+| 幸存物 | 内容 |
+|---|---|
+| `devices/lenovo-tb320fc/boot/kshim-slots/`（分支 `main`） | README + `tb320fc_ufs_{a2,b}_defconfig` + `build_runtime.sh`：证明 `CONFIG_KSHIM_TOUCH_NVT_SPI/FW` 这组符号的存在与构建约束 |
+| `/root/y700-tools/kshim-gen2-c51..c60.sh` | 每轮的目标与判定方式（c51 = 认领 SE 读 trim id；c58 = host-download + 菜单内 live 引擎） |
+| `/root/y700-tools/a180-c60-patch.py` | 二代轴向标定的完整推理与 `KSHIM_TOUCH_ROTATION_270` 结论 |
+| OneSSH 记忆库（`comfyui-root` bank） | 寄存器契约、`RESET_STATE_RUNNING=0xa3` 的等待、报告窗解码、坐标映射与踩坑记录 |
+
+**结论：这次是给五代重写，不是在两代之间搬代码。** 二代那颗是 NT36523N，五代这颗是 NT36536，
+连内核驱动都不是同一个（见下表），照搬既不正确也没有可搬的东西。
+
+## 五代硬件事实（TB323FU / "baldur" / SM8850P）
+
+来源：`packages/kernel/dts/baldur-touch.dtsi`、`packages/kernel/PATCHES.md`。
+
+| 项目 | 值 |
+|---|---|
+| 触摸 IC | **NT36536**（NT36523 TDDI 的触摸半区） |
+| 内核驱动 | Novatek 自家 host-download 驱动 `drivers/input/touchscreen/nt36536`（补丁 `0164`、`0165`、`0166`、`0167`），**与四代的 `0140` NVT36XXX SPI 驱动并存但不同** |
+| 总线 | `&spi19`，vendor 节点 `spi@1a80000 touchscreen@0`，`reg = <0>` |
+| compatible | `novatek,NVT-ts-spi` |
+| 时钟 | **4.8 MHz**（dtsi 明确：vendor 的 19.2 MHz 在这块屏上不工作） |
+| INT | TLMM **gpio158**，`GPIO_ACTIVE_HIGH`，`input-enable; bias-disable` |
+| RESET | TLMM **gpio66**，`drive-strength = <16>`，`bias-pull-up`（vendor `tp_reset_gpio`，驱动会脉冲它） |
+| 供电 | `&vreg_l4b_1p8 { regulator-always-on; }`；触摸 VDD 常供，驱动不管 supply |
+| 笔 | `novatek,pen-support` |
+| 固件 | `firmware-name = "novatek/novatek_ts_fw.bin"`；仓库内 `system_files/usr/lib/firmware/novatek/novatek_ts_fw.bin`，**253952 字节**，SHA-256 `a374ce0856f9e61bd62de955e93d2585963a0636ff7390de2248386e896c114f` |
+| 面板 | CSOT NT36523，1904x3040 原生，UI 逆时针 270° 后 2560x1600 逻辑 |
+
+**关键推论**：NT36536 走 host-download，固件不跨复位存活（这是二代在同一族芯片上实测过的事实）。
+所以 shim 要菜单触摸，就必须在 runtime 里自己把 `novatek_ts_fw.bin` 灌进去，并等复位状态到位——
+不能指望 ABL 或 Android 已经把固件加载好。
+
+## NT36536 的 SPI 协议契约
+
+来源：`packages/kernel/patches/0164-Input-touchscreen-import-NT36536-host-download-SPI-d.patch`。
+移植时要按这份实现，不要按记忆里的二代版本。
+
+### 页寻址与读写
+
+```c
+/* 设页：3 字节写 */
+buf = { 0xFF, (addr >> 15) & 0xFF, (addr >> 7) & 0xFF };
+/* 写一字节：2 字节写，偏移字节取低 7 位（写掩码 a|0x80 的语义在偏移上体现为 &0x7F） */
+buf = { addr & 0x7F, data };
+/* 读一字节：先设页，再 { addr & 0xFF, 0x00 } 读 2 字节，返回值在 buf[1] */
+```
+
+宏：`SPI_WRITE_MASK(a) = (a | 0x80)`、`SPI_READ_MASK(a) = (a & 0x7F)`、`DUMMY_BYTES = 1`。
+批量搬运分块：`NVT_TRANSFER_LEN = 63*1024`（写）、`NVT_READ_LEN = 8*1024`（读）。
+
+### EVENT_MAP 偏移（相对 `EVENT_BUF_ADDR`）
+
+| 名称 | 偏移 |
+|---|---|
+| `EVENT_MAP_HOST_CMD` | 0x50 |
+| `EVENT_MAP_HANDSHAKING_or_SUB_CMD_BYTE` | 0x51 |
+| `EVENT_MAP_RESET_COMPLETE` | 0x60 |
+| `EVENT_MAP_FWINFO` | 0x78 |
+| `EVENT_MAP_PROJECTID` | 0x9A |
+
+### 复位状态（`EVENT_MAP_RESET_COMPLETE`）
+
+```
+RESET_STATE_INIT      = 0xA0   // IC reset
+RESET_STATE_REK               // ReK 基线
+RESET_STATE_REK_FINISH        // 基线就绪
+RESET_STATE_NORMAL_RUN        // 正常运行（= 0xA3）
+RESET_STATE_MAX       = 0xAF
+```
+
+`nvt_check_fw_reset_state()` 的等待是 10 ms × 50 次（`RESET_STATE_INIT` 才是 10 次）。
+二代的实测教训直接适用：**只等到下载步骤里的 0xA0..0xAF 区间不算数**，必须读到
+`0xA3`（normal run）才算报告窗可用；早读会拿到 `ff 00 00 …` 之类的垃圾帧，checksum 永不为 0。
+
+### 寄存器发现与关键地址
+
+NT36536 的 memory map 按芯片版本/trim 选择，候选在 `nt36xxx_mem_map.h`（例如
+`NT36536_cascade_memory_map.EVENT_BUF_ADDR = 0x130900`）。runtime 里必须**先读 chip ver / trim
+再选表**，不能写死。相关硬件寄存器地址（新式 TDDI）：
+
+| 用途 | 地址 |
+|---|---|
+| `chip_ver_trim_addr` | 0x1FB104 |
+| `swrst_sif_addr` | 0x1FB43E |
+| `crc_err_flag_addr` | 0x1FB535 |
+
+（旧式带 ISP 的表是 0x3F004 / 0x3F0FE / 0x3F135，legacy 是 0x1F64E / 0x1F01A；五代实际命中哪张表由 trim 决定。）
+
+### 启动与固件下载序列（内核侧顺序，shim 要复刻的核心）
+
+1. `nvt_bootloader_reset()` → 复位脚与 SIF 复位（`swrst_sif_addr` 上写 0x55 / 0xAA / 0x69 一组）
+2. `nvt_boot_ready()`：`BOOT_RDY_ADDR` 写 1，等 5 ms；无 HWCRC 时再写 0 并把 `POR_CD_ADDR` 写 0xA0
+3. host-download：按 BLD/ILM/DLM 的长度与目标地址分块写（`TX_AUTO_COPY_EN` 写 0x69 或 0x56，取决于 `auto_copy` 检查方式），随后 CRC 校验（`DMA_CRC_EN_ADDR` / `BLD_ILM_DLM_CRC_ADDR` / `DMA_CRC_FLAG_ADDR`）
+4. `nvt_check_fw_reset_state(RESET_STATE_NORMAL_RUN)` → 等到 0xA3
+5. `nvt_fw_crc_enable()`：清 `EVENT_MAP_RESET_COMPLETE`，`EVENT_MAP_HOST_CMD` 写 0xAE
+6. 之后进入事件轮询
+
+## shim 侧要实现的四块
+
+1. **DT 解析**：`novatek,NVT-ts-spi` 分支——SPI 父节点（`qcom,spi-geni`，reg `0x1a80000`）、cs、
+   `irq-gpios` / reset（当前 `kshim_dt_touch()` 只认 `fts,irq-gpio`/`fts,reset-gpio`）、`spi-max-frequency`、
+   pinctrl 状态、clocks。结果要能填 `struct CrQupResources`（`geni`、`vote`、`rcg`、`ahb_halt[2]`、
+   `serial_halt`、`bus_pins[2]`、`irq_pin`、`reset_pin`、`cmd_db`、RPMh TCS 等）。
+2. **SM8850P / kaanapali 的引脚与时钟表**（当前最大的硬缺口）：
+   `src/dt/gpio.c` 的 `kshim_dt_soc()` 只认 8150/8250，`CrAndroidPin` / `CrAndroidClock`
+   （在 `ports/crdk/patches/0002`）也只有这两张表，所以对 kaanapali 一律返回 NULL。
+   - 引脚：`src/dt/keys.c` 已经有 kaanapali 的线性 TLMM 规则可直接复用——
+     DT base `0xf100000`（已含 bank 移位，**不能再加 canoe 的 0x100000**），
+     普通 GPIO 寄存器 = `base + N*0x1000 + 4`，常规脚 0..216（217 是 UFS reset 专用，排除）。
+     gpio158 / gpio66 都在范围内。
+   - 时钟：需要 SM8850P 的 GCC clock id → `{vote, mask, halt, rcg}`。做法与当年给 SM8475（"cape"）
+     补表相同：从板级源码里的 vendor GCC 驱动与 `dt-bindings/clock/qcom,gcc-*` 头把 SPI19 的
+     se-clk / m-ahb / s-ahb id 及对应寄存器偏移推出来。**不要**去改 `ports/crdk/patches/*` 的已有补丁，
+     那会破坏 `UPSTREAM.json` 记录的补丁哈希；新增能力优先落在 kshim 自己的 `src/dt/` 里。
+3. **控制器驱动** `src/drivers/nvt_spi.c` + `src/include/nvt_dev.h`：按上面的契约实现
+   认领 SE → 复位 → 读 trim/chip ver → 选 memory map → host-download 固件 → 等 0xA3 →
+   周期轮询报告窗 → 解码触点 → 交给共享触摸核；以及 quiesce（handoff 前干净放手）。
+4. **生命周期接入** `src/core/platform.c`：按触摸种类分派（FTM5/I2C 与 NVT/SPI 两套），菜单帧循环里
+   20–50 ms 轮询（二代实测 20 ms 可用），`kshim_platform_prepare_handoff()` 里 teardown。
+   **这一条做不好就会把 Android 的触屏搞坏**——`CONFIG_KSHIM_TB323FU_ANDROID_TOUCH_4M8`
+   就是为这类交接回归而存在的（把原厂 NVT 的 SPI 频率降到 4.8 MHz 再交接）。
+
+### Kconfig / 构建
+
+- 新增 `CONFIG_KSHIM_TOUCH_NVT_SPI`（驱动与 GENI SPI 传输）与 `CONFIG_KSHIM_TOUCH_NVT_FW`
+  （内嵌 host-download 固件），与既有 `CONFIG_KSHIM_TOUCH` 的关系要定清楚：后者目前语义是
+  "DT-selected ST FTM5"，改名或加并列开关都可以，但**别让四代配置被顺带打开触摸**。
+- CMake：`set(CRDK_GENI ${CONFIG_KSHIM_TOUCH})` 要覆盖 NVT 分支；固件 blob 内嵌可照
+  字体 blob 的做法（`configure_file(... ui_font_blob.S.in)` + `OBJECT_DEPENDS`）。
+- 固件来源用构建参数传（二代是 `-DKSHIM_NVT_FIRMWARE=<path>`），仓库里现成有
+  `system_files/usr/lib/firmware/novatek/novatek_ts_fw.bin`，把它的 SHA-256 写进构建校验。
+- **4 MiB 槽位是硬上限**：固件 blob 就占 248 KB，加上 STAR_CHART 字库与现有 runtime，
+  每轮都要 `stat -c %s build/*/kShimC.bin` 断言 4194304，接近上限时先看 size 报告再决定取舍。
+
+## 上机轮次计划（实机回来后再跑）
+
+| 轮 | 做什么 | 唯一判定证据 |
+|---|---|---|
+| R0 | 基线：无触摸的 `tb323fu_unified_defconfig` runtime 编译通过、4 MiB | `build/baseline/kShimC.bin` size/sha |
+| R1 | 认领 SPI19 SE、pinmux、clock；只读 chip ver / trim | ramlog `kshim: nvt stage=… id=…` |
+| R2 | reset 脉冲（gpio66 低 10 ms）+ int（gpio158）配置；读 FW info 块与 x_max/y_max | `nvt: fwinfo …` |
+| R3 | host-download `novatek_ts_fw.bin`；等 0xA3 | `nvt: dl step=… err=0`、`nvt: run st=a3 polls=…` |
+| R4 | 20 ms 轮询报告窗 → 解触点 → 喂 `kshim_touch` → 菜单可点 | `nvt: live … good=…`、`tch#` 行的 raw/nat/ptr |
+| R5 | 轴向标定 + handoff teardown（含 Android 触屏回归） | 单点定点日志；Android 侧点击/息屏唤醒复测 |
+| R6 | 主机侧解码测试、defconfig 打开、文档收口 | `just check` + kshim host tests |
+
+### 轴向标定流程（不要照抄二代结论）
+
+二代（NT36523N）最后是 `KSHIM_TOUCH_ROTATION_270`，原因是那颗模块的触摸矩阵相对面板扫描轴
+转了 90°。**五代这颗必须重测**，方法固定：
+
+1. 只用**单点定点**，不用"按顺序点四角"当观测（那是二代误判轴向的直接原因）。
+2. 每条日志同时打三套坐标：`raw`（控制器原始）、`nat`（经触摸核 rotation 后）、`ptr`（进 LVGL 后）。
+3. `native = raw / N`，N 是控制器的超采样系数（二代是 10，raw 量程 16000x25600 → 1600x2560）；
+   五代的量程要由 R2 读到的 x_max/y_max 决定，不要沿用。
+4. `kshim_lvgl_touch` 再按 `CONFIG_KSHIM_UI_ROTATION_CCW=270` 转到横屏逻辑坐标；
+   **触摸核这一层不要重复旋转**（`rotation` 与 `flip_x/flip_y` 二选一，别两边都转）。
+
+### 日志怎么读（二代踩过的坑，直接适用）
+
+- 载荷内核里的 `y700_ramlog` 会把 shim 的 ring 回放进 dmesg：`dmesg | grep -E 'nvt#|tch#|kshim:'`。
+- **同一轮 `bytes=/lines=` 与上一轮完全相同 = 陈旧回放**，别当成新证据。
+- 环缓冲一行只有约 60 字符，长行会被切；关键字段要放在行首附近。
+
+## 红线
+
+- 只碰共享 `boot_a`；**绝不**改 `recovery`、`dtbo`、`vbmeta`、`vendor_boot`、`super`（patched bootloader
+  只放宽 `boot`，改 recovery 曾把整个 slot 标成 unbootable，最后靠 EDL 重写分区表才救回）。
+- 每次写 boot 分区：先备份 → 写 → **整分区读回 sha256 与镜像比对**。设备侧永远用
+  `/dev/disk/by-partlabel/boot_<slot>`，UFS 盘符会漂。
+- 每轮只改一件事，改完先看证据再改下一处；不要把多轮揉进一次刷写。
+- 构建脚本里不要用 `nm … | grep -q`（`set -o pipefail` 下 grep 早退会让 nm 收到 SIGPIPE(141)，
+  检查会永远误报或永远漏报）；先把 nm 输出落到文件再 grep。
+- 配置的真凭据是 `build/<name>/generated/include/config.h`，不是 flags.make（Ninja 对象目录叫
+  `kShimC.elf.dir`，且 `-D` 类选项不在那里）。
+- `KSHIM_DIAG_*`、`KSHIM_QUIRK_*`、`KSHIM_GEN2_ENTRY_VIA_HEADER` 这类是 **CMake 选项而非 defconfig 符号**，
+  漏传会让 `config.h` 相同但代码布局不同、sha 对不上。
+
+## 环境与构建（/srv/y700 已重建）
+
+`/srv/y700` 之前被清理，现在按下面的布局重建，**这次代码只在 git 分支里，不再放野树**：
+
+```
+/srv/y700/repo          clone 本仓库，工作分支 y700-gen5
+/srv/y700/kshim/src     kshim 工作树（快照副本 + 固定依赖，rsync 单向同步，排除 lib/ third_party/ build/）
+/srv/y700/kshim/src/build-venv    kconfiglib（genconfig 在 PATH 里）
+/srv/y700/g5/artifacts  每轮 kShimC.bin
+```
+
+依赖固定版本见 [DEPENDENCIES.md](../boot/kshim-success-source/DEPENDENCIES.md)：
+CrDK `b6c33351…`、picolibc `f7edb086…`、LVGL `7f07a129…`、libfdt 取自 kShimC `82ce6eaa…`
+并补 `#include <stdlib.h>`（适配后 SHA-256 `132cb14b…` 校验）；`ports/crdk/patches/*.patch` 先统一 LF。
+
+基线构建：
+
+```sh
+cd /srv/y700/kshim/src
+export PATH="$PWD/build-venv/bin:$PATH"
+python3 tools/build_runtime.py --config configs/tb323fu_unified_defconfig --out build/baseline --jobs 16
+```
+
+产物必须恰好 4194304 字节；`build_runtime.py` 会拒绝未定义符号并写 `validation.json`（`hardware_tested: false`）。
+**离线构建通过只说明编译链接成立，不代表真机验收。**
+
+## 尚未确定的事实（需要实机或固件才能定）
+
+1. 五代 NT36536 命中哪张 memory map（由 chip ver / trim 决定）→ 需要 R1 的 trim 读数。
+2. 该控制器的超采样系数与 x_max/y_max（R2 读 FWINFO）。
+3. SM8850P 上 GENI SE 的 DMA 路径是否可用。SM8475 上必须强制 PIO（单次写 63 KB > SE FIFO，
+   `GENI_SE_DMA` 一启动就把 SoC 复位）；SM8850P **未验证**，所以驱动里要留 PIO/DMA 的构建开关，
+   R3 先按 PIO 跑。
+4. 轴向（R5）。
+5. 4 MiB 槽位塞进 248 KB 固件后的余量。
+
+## 轮次记录
+
+见 [touch-menu-port-rounds.md](touch-menu-port-rounds.md)。每一轮一行：改了什么、刷的是哪个槽、
+证据日志摘录、判定结果。**没有证据的行不算完成。**
