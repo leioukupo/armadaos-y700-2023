@@ -11,13 +11,20 @@
 
 | 轮 | 日期 | 目标 | runtime sha256 | 槽 / 回读 | 证据摘录 | 判定 | commit |
 |---|---|---|---|---|---|---|---|
-| R0 | 待跑 | 基线：无触摸 `tb323fu_unified_defconfig` 编译通过且恰为 4 MiB | | — | `tools/build_runtime.py` 输出 + `validation.json` | PENDING | |
+| R0 | 2026-12-08 | 基线：无触摸 `tb323fu_unified_defconfig` 编译通过且恰为 4 MiB | `68da8b5318f0c2235164920bde1fe354949aeb33243ffbf0f35e0f5f2118147e` | 未刷（无实机） | `tb323fu_unified_defconfig: PASS (4 MiB; no undefined symbols)`，`build/baseline/kShimC.bin` size=4194304 | PASS（离线） | 本机 `y700-gen5`，未推远端 |
 | R1 | | 认领 SPI19 SE + pinmux + clock，读 chip ver / trim | | | `kshim: nvt stage=… id=…` | | |
 | R2 | | 复位脉冲（gpio66）+ int（gpio158），读 FWINFO 与 x_max/y_max | | | `nvt: fwinfo …` | | |
 | R3 | | host-download `novatek_ts_fw.bin`，等 `st=a3` | | | `nvt: dl step=… err=0` / `run st=a3 polls=…` | | |
 | R4 | | 20 ms 轮询报告窗 → 触点 → 菜单可点 | | | `nvt: live … good=…` + `tch#` raw/nat/ptr | | |
 | R5 | | 轴向标定 + handoff teardown（Android 触屏回归） | | | 单点定点日志；Android 点击与息屏唤醒复测 | | |
 | R6 | | 主机侧解码测试、defconfig 打开、文档收口 | | | `just check` + kshim host tests | | |
+
+## 基线构建的可复用数据
+
+- 构建机 `comfyui`（cmake 3.28.3 / ninja / aarch64 gcc 13.3 / python 3.12.3 + kconfiglib venv）。
+- 1413 个目标，`-j 16` 约 4 分钟；构建树 `build/baseline` 约 59 MB。
+- 产物 `4194304` 字节，`validation.json` 里 `hardware_tested: false` —— 这条在实机验证前不该被改掉。
+- 基线已存 `/srv/y700/g5/artifacts/kshim-tb323fu-baseline.bin`，后面每一轮的 size 都与它对比着看余量。
 
 ## 事实台账（跑一轮补一行）
 
