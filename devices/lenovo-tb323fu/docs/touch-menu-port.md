@@ -239,6 +239,19 @@ python3 tools/build_runtime.py --config configs/tb323fu_unified_defconfig --out 
 产物必须恰好 4194304 字节；`build_runtime.py` 会拒绝未定义符号并写 `validation.json`（`hardware_tested: false`）。
 **离线构建通过只说明编译链接成立，不代表真机验收。**
 
+## 代码怎么到构建机（分支暂不推远端期间）
+
+`y700-gen5` 现在只存在于本机，GitHub 上那份还停在 `2605ebca`，所以 **comfyui 不能靠 `git pull`
+拿到新代码**。约定：
+
+1. **本地仓库 `y700-gen5` 是唯一真源**，每轮改动先在那里提交（不推送）。
+2. 到构建机用「按文件覆盖」：OneSSH 的 `file_write` / `file_edit` 把改动的文件写进
+   `/srv/y700/kshim/src/`（工作树），再 rsync 方向是 **仓库 → 工作树**，反向不要同步。
+3. 每轮构建产物落 `/srv/y700/g5/artifacts/`，sha256 记进轮次表。
+4. 等实机验证完成，再 `git push -u origin y700-gen5`；届时 comfyui 侧改回 `git pull` + rsync。
+5. 任何时候都不要把 `/srv/y700/kshim/src` 里的手工改动当作可以累积的资产——它是一次性构建树，
+   会被 rsync 覆盖。**代码只长在 git 里**，这条是上次源码丢失的直接教训。
+
 ## 尚未确定的事实（需要实机或固件才能定）
 
 1. 五代 NT36536 命中哪张 memory map（由 chip ver / trim 决定）→ 需要 R1 的 trim 读数。
