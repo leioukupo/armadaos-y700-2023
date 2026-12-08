@@ -236,7 +236,17 @@ export PATH="$PWD/build-venv/bin:$PATH"
 python3 tools/build_runtime.py --config configs/tb323fu_unified_defconfig --out build/baseline --jobs 16
 ```
 
-产物必须恰好 4194304 字节；`build_runtime.py` 会拒绝未定义符号并写 `validation.json`（`hardware_tested: false`）。
+产物必须恰好 4194304 字节
+重建工作树时的两个已踩过一次坑（都会以奇怪的方式失败）：
+
+- **rsync 的 exclude 要锚定层级**：`--exclude 'lib/'` 不带前导斜杠会连快照里的
+  `src/include/lib/` 一起排掉，构建时报 `fatal error: lib/stdport.h: No such file or directory`
+  （`src/include/kshim.h` 引用它）。正确写法是 `--exclude '/lib/' --exclude '/third_party/'
+  --exclude '/build/' --exclude '/build-venv/'`。
+- **`--delete` 会带走 venv**：`build-venv` 不在源里，rsync 不排除它就会删掉，
+  然后 `genconfig` 消失、CMake 配置阶段报错。上面那条 exclude 同时解决这件事。
+
+；`build_runtime.py` 会拒绝未定义符号并写 `validation.json`（`hardware_tested: false`）。
 **离线构建通过只说明编译链接成立，不代表真机验收。**
 
 ## 代码怎么到构建机（分支暂不推远端期间）
