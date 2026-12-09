@@ -436,6 +436,73 @@ witness 路径 `/sys/firmware/devicetree/base/chosen/armada,boot-witness`）。
 且五代 `extraArgs`/`earlyDrivers` 都是现成的 —— 说明 runtime 侧本来就具备"早加载固件"的机制，
 host-download 用的 blob 可以从同一份文件取（sha 已有官方记录，可直接做构建校验）。
 
+### `boot_a` 里还有第二段：启动链补丁容器（新增红线）
+
+runtime 之后紧跟一段 **3,298,044 字节**的容器（另一个 `ANDROID!` + `ARMd` 头）：
+
+```
+标记    ：KSCFGR1 / KSBOOTL1 / ARMUPD1 / 7fELF / VNDRBOOT / AVB0
+引用分区：xbl_b、abl_a、xbl_config_a、vendor_boot_a、vbmeta_a、init_boot_a
+自带驱动：qcom,spmi-pmic-arb、qcom,canoe-spmi-pmic-arb、pinctrl/tlmm、
+          "Configuring GPIO %d: FuncSel=%d, OutputEnable=%d, Pull=%d, DriveStrength=%d"
+cmdline ：armada.deployment=default/ 、 boot=UUID= 、 ostree=/ostree/armada/
+```
+
+**重写 `boot_a` 必须原样保留这一段，只替换其中 4 MiB 的 runtime。**
+丢掉它，轻则只能启动 Android，重则启动链损坏。列为 R0.7 的验收项。
+
+### 实机锁与 root 状态（2026-12-09，adb 序列号 `HA2PT55G`，当时在 Android 侧）
+
+| 属性 | 值 |
+|---|---|
+| `ro.boot.flash.locked` | **1** |
+| `ro.boot.verifiedbootstate` | **green** |
+| `ro.boot.veritymode` | enforcing |
+| `ro.boot.vbmeta.device_state` | locked |
+| `ro.boot.slot_suffix` | `_a` |
+| `ro.product.model` | TB323FU |
+| Android 侧 `su` | 不存在（**未 root**） |
+
+**这台 TB323FU 既没解锁也没 root**，ArmadaOS 是在 `locked + green` 下跑起来的，靠的就是上面那段启动链容器
+（与上游给 TB710FU 记录的 `testkey` 链、给 TB323FU 记录的 RAM-patched ABL 链同族）。
+因此比二代多一条约束：**所有动作都要维持 locked/green 可成立**，不能假设 fastboot 可用，也不能假设 root 可用。
+另注：固件是 **国行** `TB323FU_CN_OPEN_USER_Q00020.0_A16_ZUXOS_2.0.12.088_ST_260610`，
+上游五代文档的实测机是 ROW，国行这条路径本来就标着"未实测"。
+
+USB 实测：comfyui（192.168.31.3）上 `adb` 认到 `17ef:7fde Lenovo LEGION Y700 Gen5`；
+设备在 Android 时 ArmadaOS 的 22 端口关闭，两侧切换靠启动器菜单或热键。
+
+### 两份 boot_a 哈希的差异已解释（不是有人写了分区）
+
+| 来源 | `boot_a` | `boot_b` | 状态 |
+|---|---|---|---|
+| EDL 回读（12-09 13:05） | `5173be64…`：`ANDROID!`，`0x1000` 处是 `MZ` EFI 内核，**无 kshim 串** | `425382d5…`：**整片全零** | 安装前原厂（只占 A 槽） |
+| 在线 dd（12-09 18:18） | `88bb20d1…`（gzip：Linux + runtime + 启动链容器） | 同为 `88bb20d1…` | 安装后（安装器写两槽） |
+
+两条好处：① 打包缺的"本机原厂 Android boot"签名源就在回读里
+（`comfyui:/srv/y700/g5/edl-backup/images/lun4/boot_a.bin`，已复制成 `/srv/y700/g5/r07a/inputs/stock-boot.bin`）；
+② 退回纯 Android 有非-9008 的路：把回读的 `boot_a.bin` 写回 A 槽、`boot_b` 归零即可还原原厂状态。
+9008 仍是最后保险（回读含 139 个分区、26 GiB、含全部 sha256 与 rawprogram/read XML，
+devprg 在 `/srv/y700/g5/devprg/devprg_legion-y700-5-2.0.11.043/`，进 9008 用 `adb reboot edl`）。
+
+### R0.7a 空操作重打包闸门（先证明打包链可复现，再换 runtime）
+
+`kshim-build-boot.py` 是**四代专用**（`REQUIRED_COMPATIBLE = lenovo,elden / qcom,sm8750`，
+明确禁止 `lenovo,baldur`、`qcom,kaanapali`），五代必须走
+`devices/lenovo-tb323fu/boot/star-chart-build/build_offline_boot.py`（需要 `--stock-boot`、
+`--stock-image`、`--linux-image`、`--runtime`、`--internal-dtb`、`--tf-dtb`、`--initrd`、
+`--packer/--unpacker/--repacker/--avbtool`、`--out`，自带逐字节往返自检）。
+
+打包器已在构建机用仓库内 vendored 源码本机编译成功：`packages/kshim-tools/vendor/packer`
+`cmake -DBUILD_SHIMS=OFF` → `/srv/y700/g5/packer-host/{MultiBootKernelPatcher,UnpackTool}`（x86-64 静态）。
+坑：`UnpackTool` 只接受 **MBKP 打过补丁的 arm64 Linux Image**，直接喂 boot_a 会报
+`Input is not an ARM64 Linux Image`；要先从 `0x1000` 取 `kernel_size` 那段 gzip、解开（本机得 44,892,636 字节）再解包。
+
+**闸门判据**：用**当前 runtime**（`086fba1d…`）重打出来的 boot 必须与设备上正在跑的 `boot_a`
+（`88bb20d1…`）**逐字节相同**。只有这条过了，之后换 runtime 产生的差异才能确定就是我们改的东西。
+脚本已就位：`comfyui:/root/y700-tools/r07a-repack-dryrun.sh`（还缺 `vmlinuz`、`initramfs.img`、
+`internal.dtb`、`tf.dtb`、`TB323FU.bin`、在线 `boot_a` 这几个输入 —— 需要平板回到 ArmadaOS 侧取）。
+
 ## 尚未确定的事实（需要实机或固件才能定）
 
 1. 五代 NT36536 命中哪张 memory map（由 chip ver / trim 决定）→ 需要 R1 的 trim 读数。
