@@ -13,9 +13,10 @@
 |---|---|---|---|---|---|---|---|
 | R0 | 2026-12-08 | 基线：无触摸 `tb323fu_unified_defconfig` 编译通过且恰为 4 MiB | `68da8b5318f0c2235164920bde1fe354949aeb33243ffbf0f35e0f5f2118147e` | 未刷（无实机） | `tb323fu_unified_defconfig: PASS (4 MiB; no undefined symbols)`，`build/baseline/kShimC.bin` size=4194304 | PASS（离线） | 本机 `y700-gen5`，未推远端 |
 | R0.6 | 2026-12-09 | 查清 boot_a/boot_b 哈希差异：EDL 回读（13:05）是**安装前原厂状态**，在线读（18:18）是**安装后**状态 | — | 只读 | 回读 `boot_a.bin`=`5173be64…`（ANDROID! + 0x1000 处 `MZ` EFI 内核、无 kshim 串）、回读 `boot_b.bin`=`425382d5…` **全零**；在线两槽同为 `88bb20d1…` | PASS（无人在背后写分区） | |
-| R0.7a | 待跑 | **空操作重打包闸门**：用原厂 boot_a + 当前载荷 + 当前 runtime 重打，要求与在线 `boot_a` 逐字节一致 | | 不写 | 脚本 `comfyui:/root/y700-tools/r07a-repack-dryrun.sh`；输入 `/srv/y700/g5/r07a/inputs/`（stock-boot.bin 已就位=5173be64…） | 阻塞：还缺 `vmlinuz`/`initramfs.img`/`internal.dtb`/`tf.dtb`/`TB323FU.bin`/在线 boot_a —— 需要平板回到 ArmadaOS | |
+| R0.7a | 2026-12-09 | 空操作重打包闸门（第一版设计） | — | 不写 | 解出在线 boot_a 的 manifest：**4 条目**，`[3] Attached Shim` 在 `0x26d0000` 4 MiB（sha `086fba1d…` 与 rootfs 暂存一致），base `原厂 Android` = 39,954,944 B 与 EDL 回读切出的 stock kernel 段同尺寸；两个菜单条目只有 64 B 的 type=7 别名 | **设计作废**：本机不是 `build_offline_boot.py` 的 8/9 条目布局；vendored `UnpackTool` 拒绝该镜像（invalid Manifest entry）。改为外科式替换 shim 区 | |
 
 | R1a | 2026-12-08 | 解析设备树并回显事实，**不写任何 MMIO**（`tb323fu_touch_r1_defconfig`，PROBE_ONLY） | 本地 `build/touch-r1/kShimC.bin` 4194304 B（本地 gcc 12.2，与构建机 sha 不同） | 未刷（无实机） | runtime：`tb323fu_touch_r1_defconfig: PASS (4 MiB; no undefined symbols)`；主机测试：默认 FLAT 风格 **85/85 通过**（含新增 `nvt_test`），`-DKSHIM_TEST_MENU_STYLE=STAR_CHART` 时 `lvgl_test`/`lvgl_hdk_test` 失败为既有问题 | 离线 PASS / 上机 PENDING | 本机 `y700-gen5`（ahead 5，未推远端） |
+| R0.7b | 待跑 | 外科式替换：只换 `0x26d0000` 的 4 MiB shim（先换成同一份做闸门） | | 只写 `boot_a` | manifest 逐字段一致 + base/别名条目逐字节一致 + shim 一致；写后整分区读回 sha | 未开始 | |
 | R1b | | 认领 SPI19 SE + pinmux + clock，读 chip ver / trim | | | `kshim: nvt stage=… id=…` | 阻塞：缺 SM8850P GCC 表 | |
 | R2 | | 复位脉冲（gpio66）+ int（gpio158），读 FWINFO 与 x_max/y_max | | | `nvt: fwinfo …` | | |
 | R3 | | host-download `novatek_ts_fw.bin`，等 `st=a3` | | | `nvt: dl step=… err=0` / `run st=a3 polls=…` | | |

@@ -485,6 +485,41 @@ USB 实测：comfyui（192.168.31.3）上 `adb` 认到 `17ef:7fde Lenovo LEGION 
 9008 仍是最后保险（回读含 139 个分区、26 GiB、含全部 sha256 与 rawprogram/read XML，
 devprg 在 `/srv/y700/g5/devprg/devprg_legion-y700-5-2.0.11.043/`，进 9008 用 `adb reboot edl`）。
 
+### 实测：设备上的 boot_a 是 **4 条目 manifest**，不是 `build_offline_boot.py` 的 8/9 条目布局
+
+把在线 `boot_a`（`88bb20d1…`）`0x1000` 起的 gzip 段解开得 44,892,636 B 的 MBKP patched Image，
+用仓库 `build_offline_boot.py` 自带的 `parse_manifest()` 解析，结果：
+
+```
+manifest @ 0x2ad0080   v0.1  count=4  default=1  timeout=8000
+backup(u64×5) = [0x147dfc1d…?, 40697856, 0, 0, 0]
+[0] off=0x00000000 size=39,954,944 type=1(LINUX)  flags=0x5(BASE|EXEC) align=21  name="原厂 Android"
+[1] off=0x02ad_e00 size=64        type=7          flags=0x4           align=3   name="菜单 Linux"
+[2] off=0x02ad_e40 size=64        type=7          flags=0x4           align=3   name="Linux 诊断模式"
+[3] off=0x026d0000 size=4,194,304 type=3(SHIM)    flags=0x4           align=2   name="Attached Shim"
+```
+
+含义与影响（都是硬事实）：
+
+1. **base 条目就是原厂 Android 内核**：`39,954,944` 字节，与从 EDL 回读 `boot_a.bin` 切出的
+   `stock_boot[0x1000:0x1000+kernel_size]` 完全同尺寸 —— 签名源与 base 都对得上。
+2. **kShimC runtime 在 `0x26d0000`，4 MiB，条目名 `Attached Shim`**，与 sha `086fba1d…` 一致。
+3. **两个 Linux 菜单条目只有 64 字节的 type=7 别名描述**，Linux 内核/initramfs/dtb **不在这个容器里**，
+   而是启动器自己去 `ARMADA_BOOT`(ext4) 读 —— 这解释了为什么 44.9 MB 的镜像里只有 40 MB 的 Android base。
+4. `build_offline_boot.py` 产出的是 **8 条目 / 9 条目**（内嵌 DTB 与 External Initramfs），
+   与本机的 4 条目布局不同；**所以不能用它来重打本机这块 boot_a**，否则会换掉整套引导布局。
+5. `packages/kshim-tools/vendor` 那份 `UnpackTool` 直接拒绝这个镜像：`invalid Manifest entry`
+   （版本/条目类型不匹配）。所以也不能靠它做往返。
+
+因此 R0.7a 改成**外科式替换**，判据不变：
+
+- 写一个小工具：解析这 4 条目 manifest → 只替换 `[3] Attached Shim` 的 4 MiB 载荷 →
+  重新生成 gzip 段 → 用 `repack_boot_v4.py` + `avbtool.py` 重新套 Android v4 外壳并**恢复原厂签名材料**。
+- 闸门一轮：把 shim 换成**同一份**再重打，要求"结构等价"（manifest 逐字段一致、base 与两个别名条目逐字节一致、
+  shim 区一致）。gzip 重压会让外层字节变化，这可以接受，但必须能说清差异只在压缩层，
+  并且 AVB/vbmeta 处理与原厂一致 —— 说不清就不写设备。
+- 只有闸门过了，才把 R1a 的 runtime 换进去。
+
 ### R0.7a 空操作重打包闸门（先证明打包链可复现，再换 runtime）
 
 `kshim-build-boot.py` 是**四代专用**（`REQUIRED_COMPATIBLE = lenovo,elden / qcom,sm8750`，
