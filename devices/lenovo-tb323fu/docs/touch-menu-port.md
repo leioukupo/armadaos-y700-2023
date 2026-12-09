@@ -378,6 +378,63 @@ Linux 侧 DT → `live.dts`。**`boot_a` 与 `boot_b` 内容相同**，且都不
 4. 证据通道要先落实：先确认 shim 的日志环怎么取（`ramoops@c2000000` 为空说明不是 pstore 自动导出，
    可能需要显式读那块保留区），否则 R1 之后的轮次没有观测手段。
 
+### 启动器到底装在哪里（已确定，这条决定刷写与回滚方案）
+
+**启动器 runtime 在 `boot_a` / `boot_b` 里，但是压缩的**，所以任何按明文字符串的分区搜索都会扑空。实测结构：
+
+```
+boot_a (96 MiB, ANDROID!)
+  0x0000  android boot header：kernel_size = 0x0107c2ed (17,285,869 B)，ramdisk 字段处记 1584 B
+  0x1000  gzip 流（1f 8b 08）
+          └─ 解开得 44,892,636 B：
+               [0 .. 0x2400000)        Linux（ARMd=ARM\x64 EFI Image 样式）
+               [0x2400000 .. +4 MiB)   kShimC runtime（STAR_CHART 菜单、写 /chosen 的那位）
+               紧接其后                另一个 ANDROID! 头（内层 Android boot）
+  0x5ffffc0 AVBf 尾部
+```
+
+`boot_a` 与 `boot_b` **内容完全相同**（sha `88bb20d1…`），即两槽各自带着同一套「Android 内核 + 启动器 + 内层 Android boot」。
+这与上游 EDL 文档的说法一致：两槽保留原有 Android 内核与 ramdisk，另加 Freedom 启动器与 Linux 入口描述；
+更新与回滚期间 `boot_a`/`boot_b`/槽位选择/用户数据保持原状，Linux 内核与 initramfs 走 `ARMADA_BOOT`(1 GiB ext4)。
+
+由此得到的三条硬结论：
+
+1. **要换启动器就得重写 `boot_a`（gzip 容器）**，不是往 `ARMADA_BOOT` 放文件，也不是替换 `/usr/share/armada/update-boot/runtimes/TB323FU.bin`
+   （那只是 rootfs 里的暂存件）。设备上的 `armada-bootimg-update` / `armada-bootimg-finalize` 在
+   `boot-medium-gate` 判定 `internal` 时**故意拒绝写入**，所以没有受支持的设备侧启动器写入通道；
+   正路是 EDL 部署包 / 安装器那条（`docs/edl-package.zh-CN.md`、`edl-devices.json`）。
+2. **回滚面比二代好**：`boot_b` 是一份与 `boot_a` 完全相同的活副本。只写 `boot_a` 的话，
+   万一它起不来，`boot_b` 仍在原位可作 dd 源；再加上已备份的 `boot_a-stock.img`，不必然要进 9008。
+   但**一次只动一个槽**，且写后必须整分区读回比 sha256。
+3. **待解释的不一致**：`boot_a` 里那份 runtime 与 rootfs 暂存的 `TB323FU.bin` **不是同一份**
+   （提取段 sha `c861cd28…` vs 暂存 `086fba1d…`，两者都恰好 4 MiB）。要么设备当前跑的是旧版启动器、
+   升级还没切换，要么提取的边界不对。上机轮开始前要先把这条弄清，否则会误判"我刷进去的 runtime 没生效"。
+
+启动器身份的证据链（都来自实机）：`/proc/device-tree/chosen/` 里的 `kshim,*`
+（`boot-timing-ms`、`boot-entry-counter-ms=4823`、`mmu-early`、`settings-build=native-ufs-settings-v3`、
+`launcher-settings-version=4`、`last-boot-v1`、`next-action`、`edl-request-*`）+ `armada,boot-source=armada_boot`
++ `armada,root-medium=internal`；OS 侧解码器在 `/usr/lib/armada/updates/boot_context.py`
+（写明 "kShim evidence sources: 1 firmware bootargs, 2 firmware initrd bootconfig"，
+witness 路径 `/sys/firmware/devicetree/base/chosen/armada,boot-witness`）。
+
+`/usr/share/armada/update-boot/edl-devices.json` 里 TB323FU 的机型档案（这就是官方刷写地图的一部分）：
+
+| 字段 | 值 |
+|---|---|
+| `displayName` | Lenovo Legion Y700 Gen 5 |
+| `compatible` | soc `SM8850`，device `baldur`；`required` `lenovo,baldur` + `qcom,kaanapali`；`forbidden` `lenovo,elden`、`qcom,sm8750` 等 |
+| `runtimeConfig` | **`configs/tb323fu_unified_defconfig`**（`runtimeSource` = `devices/lenovo-tb323fu/boot/kshim-success-source`） |
+| `runtimeCmakeArgs` | **`-DKSHIM_TB323FU_ANDROID_TOUCH_4M8_TRIAL=ON`**（交接时把原 Android 触摸控制器限到 4.8 MHz）；四代与 TB710FU 为 `OFF` |
+| `bootPartitionBytes` | 100663296 |
+| `diagnosticMode` | `verbose`（去 `quiet`/`loglevel=`，补 `loglevel=8 ignore_loglevel printk.time=1 initcall_debug rd.debug`） |
+| `extraArgs` | `baldur.end=hold`、`cpuidle_psci_domain.allow_cluster_off=0`、`msm.dpu_use_virtual_planes=0` |
+| `earlyDrivers` | `qcom_pil_info`、`qcom_common`、`qcom_sysmon`、`qcom_q6v5`、`qcom_q6v5_pas`、**`nt36536_ts`** |
+| `firmwareSha256` | `novatek/novatek_ts_fw.bin` = `a374ce08…`（与仓库内那份一致）、`gen80200_zap.mbn` = `2d56c203…` |
+
+**给触摸移植的一个直接利好**：`novatek/novatek_ts_fw.bin` 已经在启动器要求早加载的固件清单里，
+且五代 `extraArgs`/`earlyDrivers` 都是现成的 —— 说明 runtime 侧本来就具备"早加载固件"的机制，
+host-download 用的 blob 可以从同一份文件取（sha 已有官方记录，可直接做构建校验）。
+
 ## 尚未确定的事实（需要实机或固件才能定）
 
 1. 五代 NT36536 命中哪张 memory map（由 chip ver / trim 决定）→ 需要 R1 的 trim 读数。

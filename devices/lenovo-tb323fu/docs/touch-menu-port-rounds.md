@@ -37,6 +37,7 @@
 | SM8850P 上 GENI SE 的 DMA 是否可用（SM8475 必须 PIO） | R3（先 PIO） | |
 | **SM8850P / kaanapali 的 GCC clock 寄存器表**（`gcc-kaanapali.c` + `qcom,gcc-kaanapali.h` 不在仓库里） | R1a 回显 id，R1b 之前必须补表 | |
 | 运行时设备树里 SPI 控制器的真实 compatible 字符串 | R1a | |
+| **`boot_a` 内的 runtime 与 rootfs 暂存 `TB323FU.bin` 不同版（c861cd28… vs 086fba1d…）** | 上机前必须弄清 | |
 | 触摸矩阵轴向（是否又是 270°） | R5 | |
 | 加 248 KB 固件后 4 MiB 槽位余量 | R3 | |
 
