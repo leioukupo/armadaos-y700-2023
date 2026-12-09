@@ -335,6 +335,49 @@ cmake -S tests -B build/host-tests -G Ninja && cmake --build build/host-tests -j
 5. 任何时候都不要把 `/srv/y700/kshim/src` 里的手工改动当作可以累积的资产——它是一次性构建树，
    会被 rsync 覆盖。**代码只长在 git 里**，这条是上次源码丢失的直接教训。
 
+## 设备实测盘查（2026-12-09，实机 192.168.31.23）
+
+连法：平板上开了系统 sshd（`sudo systemctl enable --now sshd.service`，或 Freedom Control 的 SSH 开关）。
+注意镜像默认 `systemctl disable sshd.service`，且 USB 那条 `armada-usb-ssh.socket` **只允许密钥登录**；
+MTP 打开时 NCM/USB-SSH 会下去（与 `sshd.service` 互斥）。
+
+| 项 | 实测值 |
+|---|---|
+| 系统 | `ArmadaOS-Freedom 20261122.8a01bc5`，内核 `7.2.6`，ostree/bootc 部署 |
+| 机型 | `model = "Lenovo Legion Tab Y700 5th Gen"`，`compatible = "lenovo,baldur qcom,kaanapali"` |
+| **kShimC 在跑** | `/proc/device-tree/chosen/` 里有全套 `kshim,*`：`boot-timing-ms`、`boot-entry-counter-ms`、`mmu-early`、`next-action`、`last-boot-v1`、`launcher-settings-version`、`settings-build = native-ufs-settings-v3`、`edl-request-*` |
+| 引导源 | `armada,boot-source = armada_boot`、`armada,boot-stage = os`、`armada,root-medium = internal` |
+| **ArmadaOS 引导分区** | `ARMADA_BOOT` **1 GiB**（挂载为 `/boot`，ext4，BLS `ostree-1.conf`）、`ARMADA_BACKUP` **2 GiB**（shim 设置区 + 恢复） |
+| **`boot_a` / `boot_b` 是原厂 Android** | 两者 sha256 相同 `88bb20d165ddeac98511d2783af8df7c731f5f4e20015d96d8ef12e2fa3550a7`，96 MiB（`sde12` / `sde54`），**里面没有 kShimC** |
+| 其它分区 | `dtbo_a/b` 72 MiB、`init_boot_a/b` 8 MiB、`vendor_boot_a` 96 MiB、`vbmeta_a` 64 KiB（`AVB0` 头在）、`super` 20 GiB、`misc` 1 MiB（`sda4`）、`userdata` 128 GiB |
+| `efisp` | 3 MiB，**非空**（偏移 0 是 `MZ`，PE 头）：引导链已被改过（免解锁那条），不要乱动 |
+| 触摸（Linux 侧） | `nt36536_ts` 已加载，SPI 设备 `spi0.0`，路径 `soc@0/1ac0000.geniqup/1a80000.spi/spi_master/spi0/spi0.0` |
+| 触摸 DT（Linux 侧） | `spi@1a80000`：`compatible="qcom,geni-spi"`、`reg=<0 0x1a80000 0 0x4000>`、`interrupts=<0 0x358 0x04>`、`clocks=<0x2e 0x77>`（`se`）、`pinctrl-0=<0x83 0x84>`；子节点 `touchscreen@0` `irq-gpios=<&tlmm 0x9e 0>` = **gpio158** |
+| 触摸 DT（shim 看到的原厂 Android 侧） | 路径 `/soc/qcom,qupv3_4_geni_se@1ac0000/spi@1a80000/novatek@0`，`spi-max-frequency` 在**父节点**上（19.2 MHz → `tb323fu_android_touch.c` 就地改成 4.8 MHz） |
+| 设备上的打包/刷写工具 | `/usr/libexec/armada/kshim-tools/`：`MultiBootKernelPatcher`、`UnpackTool`、`avbtool.py`、`repack_boot_v4.py`；编排脚本 `armada-kshim-prepare` / `armada-kshim-sync` / `armada-kshim-state` / `armada-bootimg-update` / `armada-bootimg-finalize` |
+| 刷 `ARMADA_BOOT` 的东西 | `armada-bootimg-update`、`armada-bootimg-finalize`、`libarmada-update-ab.so`、`armada-installer`、`armada-boot-hotkeys` |
+| bootimg 几何 | `/usr/lib/armada/bootimg-args`：`--base 0x10000000 --pagesize 2048 --kernel_offset 0x00008000 --ramdisk_offset 0x06000000 --tags_offset 0x00000100 --header_version 0 --os_version 12.0.0`，`ARMADA_CMDLINE_MAX=512` |
+| 日志/证据通道 | `ramoops@c2000000` 保留区在（`/sys/fs/pstore` 当前为空，取法待确认）；`kshim-firmware@…` 有 22 个保留区；`/chosen/kshim,*` 可读出 shim 计时与设置 |
+
+**已做的备份**：`boot_a` 全量 96 MiB → 构建侧 `/root/y700-backups/boot_a-stock.img`（sha `88bb20d1…` 一致）、
+`dtbo_a` → `dtbo_a.img`（sha `0b7e6640f4ab7296a142c421d2e9040f2815dd3b1e0e1bcda87c89cb8e228426`）、
+Linux 侧 DT → `live.dts`。**`boot_a` 与 `boot_b` 内容相同**，且都不是 ArmadaOS 的引导，
+所以刷 `ARMADA_BOOT` 出问题时，Android 侧的 boot 完好，恢复面比二代宽。
+
+### 对移植计划的直接影响
+
+1. **不要往 `boot_a` 刷五代 runtime。** 五代的 shim 在 `ARMADA_BOOT` 载荷里（`armada,boot-source=armada_boot`），
+   `armada-kshim-*` 那套的 `PROFILE` 写的是 `lenovo,elden/qcom,sm8750`（四代），正是上游文档说的
+   "不能把它当作五代已完成的 OTA 支持"。五代的刷写路径要先从 `armada-bootimg-update` /
+   `armada-bootimg-finalize` / `kshim-tools/MultiBootKernelPatcher` 这条确认。
+2. 好消息是**菜单已经在跑**，只是触摸关闭：`tb323fu_unified_defconfig` 里
+   `# CONFIG_KSHIM_TOUCH is not set`。所以移植目标就是"把 NVT/SPI 触摸装进现在这个 runtime"，
+   不是引入新的引导链。
+3. **五代 Android DT 里 `spi-max-frequency` 挂在控制器父节点**（不是子节点），这与 Linux 侧 dtsi 的写法不同；
+   驱动读频率时要按 shim 看到的这份来。
+4. 证据通道要先落实：先确认 shim 的日志环怎么取（`ramoops@c2000000` 为空说明不是 pstore 自动导出，
+   可能需要显式读那块保留区），否则 R1 之后的轮次没有观测手段。
+
 ## 尚未确定的事实（需要实机或固件才能定）
 
 1. 五代 NT36536 命中哪张 memory map（由 chip ver / trim 决定）→ 需要 R1 的 trim 读数。
