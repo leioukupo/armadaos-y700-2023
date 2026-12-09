@@ -387,8 +387,8 @@ boot_a (96 MiB, ANDROID!)
   0x0000  android boot header：kernel_size = 0x0107c2ed (17,285,869 B)，ramdisk 字段处记 1584 B
   0x1000  gzip 流（1f 8b 08）
           └─ 解开得 44,892,636 B：
-               [0 .. 0x2400000)        Linux（ARMd=ARM\x64 EFI Image 样式）
-               [0x2400000 .. +4 MiB)   kShimC runtime（STAR_CHART 菜单、写 /chosen 的那位）
+               [0 .. 0x26d0000)        Linux（ARMd=ARM\x64 EFI Image 样式）
+               [0x26d0000 .. +4 MiB)   kShimC runtime（STAR_CHART 菜单、写 /chosen 的那位）
                紧接其后                另一个 ANDROID! 头（内层 Android boot）
   0x5ffffc0 AVBf 尾部
 ```
@@ -406,9 +406,10 @@ boot_a (96 MiB, ANDROID!)
 2. **回滚面比二代好**：`boot_b` 是一份与 `boot_a` 完全相同的活副本。只写 `boot_a` 的话，
    万一它起不来，`boot_b` 仍在原位可作 dd 源；再加上已备份的 `boot_a-stock.img`，不必然要进 9008。
    但**一次只动一个槽**，且写后必须整分区读回比 sha256。
-3. **待解释的不一致**：`boot_a` 里那份 runtime 与 rootfs 暂存的 `TB323FU.bin` **不是同一份**
-   （提取段 sha `c861cd28…` vs 暂存 `086fba1d…`，两者都恰好 4 MiB）。要么设备当前跑的是旧版启动器、
-   升级还没切换，要么提取的边界不对。上机轮开始前要先把这条弄清，否则会误判"我刷进去的 runtime 没生效"。
+3. **`boot_a` 里的 runtime 与 rootfs 暂存件是同一份**（按 64 字节前缀重新定位到 `0x26d0000`，
+   逐字节相同，sha256 `086fba1daf6a3888fdf0abceb7e9af3f3e639401b3387e6207907e46871aa95f`）。
+   早先记录的"版本不一致"是**提取边界取错**造成的误报，已更正：改 runtime 重打包的效果可以直接归因，
+   不需要拿"版本不同"当解释。
 
 启动器身份的证据链（都来自实机）：`/proc/device-tree/chosen/` 里的 `kshim,*`
 （`boot-timing-ms`、`boot-entry-counter-ms=4823`、`mmu-early`、`settings-build=native-ufs-settings-v3`、
