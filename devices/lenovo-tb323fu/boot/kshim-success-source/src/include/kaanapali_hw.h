@@ -106,9 +106,18 @@ static inline uintptr_t kshim_g5_tlmm_io(uint32_t pin)
 #define KSHIM_G5_GCC_BASE  0x00100000U        /* qcom,kaanapali-gcc, 0x1f4200  */
 #define KSHIM_G5_GCC_SIZE  0x1F4200U
 
-/* clk_branch2 shape: one shared vote/clear pair, one per-clock halt register.
- * Enabling writes the bit to VOTE_REG; disabling writes it to VOTE_REG + 4;
- * the branch's own status lives in HALT_REG. */
+/* clk_branch2 shape: one shared vote register per wrap, one halt register per
+ * clock. Enabling sets this clock's bit in VOTE_REG; putting the value we found
+ * back clears it again -- 层6b measured that on hardware: the vote cell is plain
+ * read/write (0x04000000 written, 0x04000000 read back; 0 written, 0 read back).
+ *
+ * The branch does NOT report itself with its own enable bit. 层6b set bit 26 and
+ * watched HALT_REG 65 times: bit 26 never appeared, while bit 31 -- the classic
+ * BRANCH_HALT "disabled" flag, 0 == running -- dropped to 0 within the same
+ * probe. So the status we wait for is BRANCH_HALT_BIT cleared, not ENABLE_BIT
+ * set, and the same flag shape is what the parent rcg's cmd_rcgr uses
+ * (RCH_HALT_BIT cleared == running). Upstream's BRANCH_HALT_VOTED tag tells us
+ * which register to *vote* in; it does not tell us this board's answer bit. */
 #define KSHIM_G5_GCC_WRAP4_VOTE_REG   0x52018U
 #define KSHIM_G5_GCC_WRAP4_CORE_BIT   24U     /* gcc_qupv3_wrap4_core_clk      */
 #define KSHIM_G5_GCC_WRAP4_CORE_2X_BIT 25U    /* gcc_qupv3_wrap4_core_2x_clk   */
@@ -127,7 +136,28 @@ static inline uintptr_t kshim_g5_tlmm_io(uint32_t pin)
 #define KSHIM_G5_SE_RATE_19P2MHZ       19200000U
 #define KSHIM_G5_SE_RATE_4P8MHZ_DIV    4U      /* 19200000 / 4 = 4800000        */
 
+/* The status half of a clock branch, as this board answers it (层6b, real
+ * hardware): bit 31 of the branch's halt register and of the parent rcg's
+ * cmd_rcgr, set == halted, clear == running. */
+#define KSHIM_G5_GCC_BRANCH_HALT_BIT 31U
+#define KSHIM_G5_GCC_RCG_HALT_BIT    31U
+/* What round five actually read while nothing was clocked, pinned as a test:
+ * halt 0x88004000 (bit 31 set) and rcg 0x80000000 (halt_ctl set). 层6b saw the
+ * running shapes halt 0x08004000 / rcg 0x00000000 with the vote held. */
+#define KSHIM_G5_GCC_WRAP4_S0_HALT_HALTED   0x88004000U
+#define KSHIM_G5_GCC_WRAP4_S0_RCG_HALTED    0x80000000U
+
 static inline uint32_t kshim_g5_gcc_vote_mask(uint32_t bit)
 {
     return 1U << bit;
+}
+
+static inline bool kshim_g5_gcc_branch_running(uint32_t halt_value)
+{
+    return (halt_value & (1U << KSHIM_G5_GCC_BRANCH_HALT_BIT)) == 0U;
+}
+
+static inline bool kshim_g5_gcc_rcg_running(uint32_t cmd_rcgr)
+{
+    return (cmd_rcgr & (1U << KSHIM_G5_GCC_RCG_HALT_BIT)) == 0U;
 }

@@ -187,29 +187,46 @@ def decode_mux():
 #   halt_addr HI/LO, halt at-enable/seen(OR of every read)/after-restore,
 #   rcg before, rcg after.
 SE_CLK_FLAGS = ["already_on", "enabled_ack", "ack_cleared", "restored_ok",
-                "vote_mismatch", "bad_addr"]
+                "vote_mismatch", "bad_addr", "already_running"]
+
+
+NO_POLL = 0xFFFFFFFF
 
 
 def decode_se_clock():
-    blob = read_property("kshim,se-clk-v1")
-    if blob is None:
-        return None
-    if len(blob) < 16 * 4:
-        return {"present": False, "reason": "%d bytes, expected 64" % len(blob)}
-    cells = struct.unpack(">16I", blob[:64])
-    return {"present": True, "version": cells[0], "flags": cells[1],
-            "flag_names": [n for i, n in enumerate(SE_CLK_FLAGS) if cells[1] & (1 << i)],
-            "bit": cells[2], "polls": cells[3],
-            "vote_addr": (cells[4] << 32) | cells[5],
-            "vote_before": cells[6], "vote_asked": cells[7], "vote_after": cells[8],
-            "halt_addr": (cells[9] << 32) | cells[10],
-            "halt_at_enable": cells[11], "halt_seen": cells[12],
-            "halt_after_restore": cells[13],
-            "rcg_before": cells[14], "rcg_after": cells[15],
-            "already_on": bool(cells[1] & 1), "enabled_ack": bool(cells[1] & 2),
-            "ack_cleared": bool(cells[1] & 4), "restored_ok": bool(cells[1] & 8),
-            "vote_mismatch": bool(cells[1] & 16), "bad_addr": bool(cells[1] & 32),
-            "mask": (1 << cells[2]) if cells[2] < 32 else 0}
+    """层6b's clock probe record. v2 appends the answer bit, the two poll counts
+    and the rcg read taken while the branch was up; v1 (16 cells) watched the
+    wrong bit, so its `enabled_ack` is reported as such rather than trusted."""
+    for prop, cells_n in (("kshim,se-clk-v2", 20), ("kshim,se-clk-v1", 16)):
+        blob = read_property(prop)
+        if blob is None:
+            continue
+        if len(blob) < cells_n * 4:
+            return {"present": False,
+                    "reason": "%s is %d bytes, expected %d" %
+                              (prop, len(blob), cells_n * 4)}
+        c = struct.unpack(">%dI" % cells_n, blob[:cells_n * 4])
+        out = {"present": True, "record": prop, "version": c[0], "flags": c[1],
+               "flag_names": [n for i, n in enumerate(SE_CLK_FLAGS) if c[1] & (1 << i)],
+               "bit": c[2], "polls": c[3],
+               "vote_addr": (c[4] << 32) | c[5],
+               "vote_before": c[6], "vote_asked": c[7], "vote_after": c[8],
+               "halt_addr": (c[9] << 32) | c[10],
+               "halt_at_enable": c[11], "halt_seen": c[12],
+               "halt_after_restore": c[13],
+               "rcg_before": c[14], "rcg_after": c[15],
+               "status_bit": (c[16] if cells_n == 20 else c[2]),
+               "polls_at_ack": (c[17] if cells_n == 20 else NO_POLL),
+               "polls_at_release": (c[18] if cells_n == 20 else NO_POLL),
+               "rcg_at_ack": (c[19] if cells_n == 20 else NO_POLL),
+               "mask": (1 << c[2]) if c[2] < 32 else 0,
+               "status_mask": (1 << c[16]) if cells_n == 20 and c[16] < 32 else 0x80000000}
+        for key, bit in (("already_on", 1), ("enabled_ack", 2), ("ack_cleared", 4),
+                         ("restored_ok", 8), ("vote_mismatch", 16), ("bad_addr", 32),
+                         ("already_running", 64)):
+            out[key] = bool(c[1] & bit)
+        return out
+    return None
 
 
 def mmio_diff(pre, post):
@@ -360,28 +377,38 @@ def main():
     elif not se_clock.get("present", True):
         line("clock probe", "malformed: %s" % se_clock["reason"])
     else:
-        mask = se_clock["mask"]
-        rcg_addr = (mmio["gcc"]["rcg"]["addr"] if mmio and mmio.get("present") else 0)
-        print("\nSerial-engine clock claim and release (层6b): bit=%u (mask %#x) polls=%u flags=%s"
-              % (se_clock["bit"], mask, se_clock["polls"],
+        print("\nSerial-engine clock claim and release (%s): vote bit=%u, answer bit=%u "
+              "(0 = running), polls=%u/%s ack, %s release, flags=%s"
+              % (se_clock["record"], se_clock["bit"], se_clock["status_bit"],
+                 se_clock["polls"],
+                 str(se_clock["polls_at_ack"]) if se_clock["polls_at_ack"] != NO_POLL else "never",
+                 str(se_clock["polls_at_release"]) if se_clock["polls_at_release"] != NO_POLL else "never",
                  ",".join(se_clock["flag_names"]) or "none"))
         print("  GCC vote %#010x  before=%08x asked=%08x read-back=%08x  [%s]"
               % (se_clock["vote_addr"], se_clock["vote_before"], se_clock["vote_asked"],
                  se_clock["vote_after"],
-                 "the set took" if se_clock["vote_after"] == se_clock["vote_asked"]
+                 "the set took (plain read/write register)"
+                 if se_clock["vote_after"] == se_clock["vote_asked"]
                  else "THE VOTE READ-BACK DISAGREES"))
         print("  branch halt %#010x  at-enable=%08x seen=%08x after-restore=%08x  [%s]"
               % (se_clock["halt_addr"], se_clock["halt_at_enable"], se_clock["halt_seen"],
                  se_clock["halt_after_restore"],
-                 "the branch answered at its own bit and went back down"
+                 "watched bit%u: it came up and went back down" % se_clock["status_bit"]
                  if se_clock["enabled_ack"] and se_clock["ack_cleared"] else
-                 ("never answered (parent rcg halted?); it was still released"
-                  if se_clock["ack_cleared"] else "READ THIS: the status bit is still up")))
-        print("  parent rcg %#010x  %08x -> %08x  (never written by this round)"
-              % (rcg_addr, se_clock["rcg_before"], se_clock["rcg_after"]))
+                 ("never answered inside the budget; it was still released"
+                  if se_clock["ack_cleared"] else "READ THIS: the answer bit is still up")))
+        rcg_ack = ("not read (no ack)" if se_clock["rcg_at_ack"] == NO_POLL
+                   else "%08x (while the branch was up)" % se_clock["rcg_at_ack"])
+        print("  parent rcg %#010x  %08x -> %s -> end %08x  (never written by this round)"
+              % (mmio["gcc"]["rcg"]["addr"] if mmio and mmio.get("present") else 0,
+                 se_clock["rcg_before"], rcg_ack, se_clock["rcg_after"]))
         print("  left behind: %s" % ("nothing, the vote register reads as it did before"
                                      if se_clock["restored_ok"] else
                                      "THE VOTE REGISTER DID NOT GO BACK"))
+        if se_clock["record"] == "kshim,se-clk-v1":
+            print("  NOTE: v1 polled its own vote bit (bit%u) in the halt register -- 层6b "
+                  "showed that bit never moves there; only a v2 runtime answers with bit31."
+                  % se_clock["bit"])
 
     if mmio_post is None:
         line("post re-read", "absent (this runtime predates 层6b)")

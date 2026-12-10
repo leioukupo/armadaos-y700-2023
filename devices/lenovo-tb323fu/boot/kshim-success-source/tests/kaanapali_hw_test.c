@@ -13,6 +13,10 @@
 #include <stdint.h>
 #include <stdio.h>
 
+/* Clearing the halt flag is the only difference between the two shapes 层6b
+ * read on this board with the vote held and with it withdrawn. */
+#define RUNNING_SHAPE(halted) ((halted) & ~0x80000000U)
+
 static void test_tlmm_bank(void)
 {
     /* Upstream: pinctrl@f100000, REG_SIZE 0x1000, ctl at +0, io at +4. */
@@ -40,7 +44,7 @@ static void test_tlmm_bank(void)
 
 static void test_gcc_qup4_se0(void)
 {
-    /* One shared vote pair for the whole wrap, one halt register per clock. */
+        /* One shared vote pair for the whole wrap, one halt register per clock. */
     assert(kshim_g5_gcc_vote_mask(KSHIM_G5_GCC_WRAP4_CORE_BIT) == 0x01000000U);
     assert(kshim_g5_gcc_vote_mask(KSHIM_G5_GCC_WRAP4_CORE_2X_BIT) == 0x02000000U);
     assert(kshim_g5_gcc_vote_mask(KSHIM_G5_GCC_WRAP4_S0_BIT) == 0x04000000U);
@@ -51,6 +55,16 @@ static void test_gcc_qup4_se0(void)
     assert(KSHIM_G5_GCC_WRAP4_S0_HALT < KSHIM_G5_GCC_SIZE);
     assert(KSHIM_G5_GCC_WRAP4_S0_RCG + KSHIM_G5_GCC_WRAP4_S0_RCG_WINDOW <= KSHIM_G5_GCC_SIZE);
     assert(KSHIM_G5_GCC_WRAP4_CORE_HALT < KSHIM_G5_GCC_SIZE);
+
+    /* 层6b on hardware: the branch answers with bit 31 of its own halt
+     * register (0 == running), not with its vote bit, and the parent rcg uses
+     * the same shape. Pin the two readings this board actually gave us so a
+     * future edit cannot quietly go back to watching bit 26. */
+    assert(KSHIM_G5_GCC_BRANCH_HALT_BIT == 31U);
+    assert(!kshim_g5_gcc_branch_running(KSHIM_G5_GCC_WRAP4_S0_HALT_HALTED));
+    assert(kshim_g5_gcc_branch_running(RUNNING_SHAPE(KSHIM_G5_GCC_WRAP4_S0_HALT_HALTED)));
+    assert(!kshim_g5_gcc_rcg_running(KSHIM_G5_GCC_WRAP4_S0_RCG_HALTED));
+    assert(kshim_g5_gcc_rcg_running(0x00000000U));
 
     /* The panel's speed is an undivided TCXO slot; the 4.8 MHz the Android
      * trial asks for is that same slot divided by 4. */

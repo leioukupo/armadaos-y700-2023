@@ -220,14 +220,18 @@ menu "Touch input"
         help
           Round 6b, the first write to this board's global clock controller: set
           the wrap4 serial-engine-0 bit in the shared vote register, read it
-          back, watch the branch's own status register for the same bit, then
-          write back the value this boot found and watch that bit go away. The
+          back, and watch the branch's own halt register for the answer this
+          board really gives -- bit 31, where 0 means running, not our own vote
+          bit (层6b read bit 26 for 3.2 ms on hardware and it never moved). When
+          it answers, write back the value this boot found and watch bit 31 come
+          back. The
           read round showed the branch off, so the round that drives the bus has
           to clock it; before doing that for real this proves the cell answers
           and that we can undo it. A branch this boot already found enabled, and
           a snapshot that no longer matches the transcribed register table, are
           both refused without a single write. The restore runs whether or not
-          the branch ever answers. Publishes /chosen:kshim,se-clk-v1, beside a
+          the branch ever answers. Publishes /chosen:kshim,se-clk-v2 (how many
+          waits the branch took to come up and to go back down), beside a
           second read of every snapshot cell (/chosen:kshim,nvt-mmio-post-v1)
           so "nothing was left behind" is proved by an independent read.
 endmenu
