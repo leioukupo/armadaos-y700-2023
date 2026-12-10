@@ -17,6 +17,7 @@
 | R0.6b | 2026-12-10 | AVB 判定：改 `boot_a` 会不会让 locked+green 的机器拒绝启动 | — | 只读 | `vbmeta_a` 对 boot 用 **Chain Partition descriptor**（不是 hash）；板上 boot_a 自带 hash descriptor 仍声称原厂 `digest=8edebf60…`（覆盖 39,976,960 B）而实测 `2e752b5b…` **不命中**；`init_boot_a`（vbmeta_a 直接 Hash descriptor，2,904,064 B / `73f051e7…`）在覆盖区内被改（实测 `e1d01c0d…`）却仍 green；`abl_a b1504a04…`/`xbl_a d84f4784…`/`xbl_config_a 308831e8…`/`vbmeta_a 8284418a…`/`vendor_boot_a 17e870cc…`/`dtbo_a 0b7e6640…` 与安装前回读**逐字节一致** | **PASS：boot/init_boot 的 AVB hash 在这台机器上不构成闸门** | |
 | R0.7a-gate | 2026-12-10 | 结构等价闸门：只换 4 MiB SHIM 槽，先换**同一份** runtime | 换入 `086fba1d…`（与槽内原值相同） | 不写 | 输入分区 `88bb20d1…` / 容器 `f87ac29c…`；输出分区 `ab258f99…` / 容器 `f87ac29c…`（**解压后逐字节一致**）；外层 gzip member 17,285,869→16,624,284（level 6，仅压缩层）；vbmeta_offset 仍 `0x107e000`，footer 字段未动；闸门 I1–I5 + `identity_swap` 全 true | **PASS** | `boot-shim-swap.py`（本轮提交） |
 | R1a-cb | 2026-12-10 | R1a runtime 在构建机复现（gcc 13.3，与本机 gcc 12.2 sha 不同属正常） | `77b4f1db04f8c59807bf605a0a93ef53b18c0b8f7e06215ebf8f15376829943a` | 未刷 | `tb323fu_touch_r1_defconfig: PASS (4 MiB; no undefined symbols)`；`validation.json` `bytes:4194304 undefined_symbols:[] hardware_tested:false`；`comfyui:/srv/y700/kshim/src/build/touch-r1/kShimC.bin` | PASS（离线） | |
+| R1a-obs | 2026-12-10 | 给 R1 补观测出口：NVT 事实发布成 `/chosen:kshim,nvt-dt-*`（v1 = 29 个大端 u32 cell） | `7f8dd04dd1f9fc3fc61e6bc8678816472bb0f5dbd2fcc4eff64856b4cdf11770` | 未刷 | comfyui `build/touch-r1-obs/kShimC.bin`：`tb323fu_touch_r1_defconfig: PASS (4 MiB; no undefined symbols)`；主机 `nvt_test` 两条新用例（合成树导出逐字段往返 / 未探针发 `-ENODATA`）稳定 PASS；OS 侧解码器 `diagnostics/read_nvt_probe.py` 在实机验证（出厂 runtime 下报 absent，exit=1） | 离线 PASS / 上机 PENDING | `8740b61d` + 修正 `bfc1aef1` |
 | R1a | 2026-12-08 | 解析设备树并回显事实，**不写任何 MMIO**（`tb323fu_touch_r1_defconfig`，PROBE_ONLY） | 本地 `build/touch-r1/kShimC.bin` 4194304 B（本地 gcc 12.2，与构建机 sha 不同） | 未刷（无实机） | runtime：`tb323fu_touch_r1_defconfig: PASS (4 MiB; no undefined symbols)`；主机测试：默认 FLAT 风格 **85/85 通过**（含新增 `nvt_test`），`-DKSHIM_TEST_MENU_STYLE=STAR_CHART` 时 `lvgl_test`/`lvgl_hdk_test` 失败为既有问题 | 离线 PASS / 上机 PENDING | 本机 `y700-gen5`（ahead 5，未推远端） |
 | R0.7b | **等用户确认才跑** | 把闸门过的产物真写进设备：只写 `boot_a`（`boot_b` 留作活副本） | 待定（R1a runtime `77b4f1db…`） | 只写 `boot_a` | 写前备份 sha 已登记（见回滚点）；写后整分区读回比 sha256；重启验证三条路（菜单 / Android / ArmadaOS）+ `verifiedbootstate` 仍 green；设备保持插在 comfyui，`adb reboot edl` 作最后保险 | **PENDING（未获写入许可）** | |
 | R1b | | 认领 SPI19 SE + pinmux + clock，读 chip ver / trim | | | `kshim: nvt stage=… id=…` | 阻塞：缺 SM8850P GCC 表 | |
@@ -25,6 +26,34 @@
 | R4 | | 20 ms 轮询报告窗 → 触点 → 菜单可点 | | | `nvt: live … good=…` + `tch#` raw/nat/ptr | | |
 | R5 | | 轴向标定 + handoff teardown（Android 触屏回归） | | | 单点定点日志；Android 点击与息屏唤醒复测 | | |
 | R6 | | 主机侧解码测试、defconfig 打开、文档收口 | | | `just check` + kshim host tests | | |
+
+## R0.7b 备好待选的可刷镜像（都在 comfyui `/srv/y700/g5/artifacts/`，闸门 I1–I5 全 true）
+
+| 层 | 换入的 runtime | 输出镜像 sha256 | 解压后容器 sha256 |
+|---|---|---|---|
+| 1 闸门同物 | `086fba1d…`（出厂原样） | `ab258f99c540358888f6c32591eefe900c0a734c025fd7eaafef06ebda163b7f` | `f87ac29c…`（与板上正在跑的那份**逐字节相同**） |
+| 2 自研基线 | `68da8b53…`（无触摸） | `86663942f2fc993033e5d3d103ad59d245f92436838a40a7093ee89dfc65111e` | `6266259e…` |
+| 3 触摸 R1a-obs | `7f8dd04d…` | `a644c04f4fcb95e3eebce1b1b2d7acab8e37f7bcd69cea12ec00b7f224b878f2` | `837819dc…` |
+
+早先那份 `boot_a-r1a-candidate.img`（`05aee1a7…`）用的是修布局**之前**的 `77b4f1db…`，作废，只留作历史。
+
+## 主机测试在这台容器里怎么跑才不被假象吃掉（本轮踩过，定成规矩）
+
+同一批二进制、同一份代码，两次运行的失败集合不同。两条原因都不是回归：
+
+1. **ASan 下的栈上限**。默认 8 MB 栈 + ASan 的 redzone/fake-stack 膨胀，会让 `qualcomm_test`
+   `st_ftm5_test` `qcom_touch_platform_test` `dt_handoff_test` `menu_locale_test` 随机 SIGSEGV；
+   而 ASan 默认 `handle_segv=1` 时它自己的处理器也栈溢出，于是**无限刷
+   `AddressSanitizer:DEADLYSIGNAL`**（单跑 20 秒 240 MB），ctest 被拖死且看不到报告。
+   对策：`ulimit -s 65536` + `ASAN_OPTIONS=handle_segv=0`。抬栈后这些"segfault"全变 Passed。
+2. **`--timeout` 截断慢测试**。`dt_test`/`touch_test`/`tb323fu_menu_test` 在 ASan 下要几十秒，
+   `--timeout 20` 把它们记成 Timeout。
+
+差分（同一子集、同样抬栈）：改动后失败 3 个，改动前 `4525e338` 失败 5 个，集合不同且改动前更多
+⇒ 不能把这种抖动算成 R1a-obs 的回归。**规矩：只认可稳定复现的针对性用例（如 `nvt_test`），
+单次全量运行的 "85/85" 不再当证据写。** 另记既有隐患：`qualcomm_test`（`drivers/keys.c` /
+`dt/keys.c`）在 ASan 下有真实的间歇性越界/栈问题，与本轮无关，但 R1b 要复用 `dt/keys.c` 的
+线性引脚规则，做 R1b 前先收拾它。
 
 ## 基线构建的可复用数据
 

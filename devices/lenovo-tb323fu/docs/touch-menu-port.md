@@ -609,17 +609,24 @@ vbmeta 字节不变 / 新 runtime 是合法 ARM64 Image 且装得下。
 
 | 通道 | 实测 | 可用性 |
 |---|---|---|
-| `/sys/fs/pstore/` | **空** | ✗ —— 活设备树里**根本没有 ramoops 节点**（`find /proc/device-tree -iname \x27*ramoops*\x27` 无结果），所以载荷内核没挂 ramoops；shim 的 `tb323fu_ramoops_capture/bind` 这条链在当前出厂 runtime 下没有生效 |
+| `/sys/fs/pstore/` | **空** | ✗ —— 活设备树里**根本没有 ramoops 节点**（`find /proc/device-tree -iname "\*ramoops\*"` 无结果），所以载荷内核没挂 ramoops；shim 的 `tb323fu_ramoops_capture/bind` 这条链在当前出厂 runtime 下没有生效 |
 | `/dev/mem` 读 22 个 `kshim-firmware@…` 保留区 | `dd: Bad address` | ✗ —— 这些区全是 `no-map=yes`，且内核 `CONFIG_STRICT_DEVMEM=y` |
 | **`/proc/device-tree/chosen/` 里的 `kshim,*` 属性** | 现成可读，出厂 runtime 已经在用（`kshim,boot-timing-ms`、`kshim,mmu-early`、`kshim,settings-build`、`kshim,last-boot-v1`、`kshim,next-action`、`kshim,edl-request-*`、`kshim,launcher-settings-version` …） | ✓ **唯一已验证的通道** |
 
-⇒ **R1a 现在这份刷上去是看不到任何东西的**：它的 `configs/tb323fu_touch_r1_defconfig` 里是
-`CONFIG_DEBUG_LEVEL_NONE=y`，回显靠 `kshim_nvt_report()` 的 `printf`，而 `printf` 没有出口。
-所以 R1a 上机前要先加一轮 **R1a-obs**：把 `kshim_nvt_board` 的事实（SE 基址/大小、`spi-max-frequency`、
-INT/复位脚、pinctrl 状态、GCC clock id 列表、GCC 基址）发布成
-handoff DT 的 `/chosen:kshim,nvt-dt-v1`（一条定长记录，或若干 `kshim,nvt-*` 字符串），
-Linux 侧 `cat /proc/device-tree/chosen/kshim,nvt-*` 就能拿到。
-这与 shim 现有的 `boot_metrics` / `boot_witness` 发布机制同源，不引入新通道。
+**已按这条实现 R1a-obs**（`8740b61d`，修正 `bfc1aef1`）：`src/dt/touch_nvt.c` 的
+`kshim_nvt_export()` 把探针事实写进载荷 Linux 的 `/chosen`，与解码器
+`devices/lenovo-tb323fu/diagnostics/read_nvt_probe.py` 一一对应：
+
+| 属性 | 内容 |
+|---|---|
+| `kshim,nvt-dt-v1` | 29 个大端 u32 cell：version、status、SE 基址/尺寸（64 位一律 HI 格在前、LO 格在后）、GCC 基址/尺寸、`chip_select`、`spi-max-frequency`、`pen-support`、INT 脚号+地址、复位脚号+地址、`pin_count`+`pin0..3`、`clock_count`+`clock0..3` |
+| `kshim,nvt-dt-bus` | 总线节点第一个 compatible（如 `qcom,spi-geni-qcom`） |
+| `kshim,nvt-dt-clock-<i>` | `id:name`（如 `132:se`、`133:ahb`）—— 补 SM8850P GCC 表只靠这些就够 |
+
+`status` 用 `-ENODATA` 表示"这份 runtime 没跑探针"，与 `-ENODEV`（设备树里没有
+`novatek,NVT-ts-spi` 节点）分开，OS 侧不用猜。发布点在 `main.c` 里
+`kshim_boot_metrics_export()` 之后、`fdt_pack()` 之前；装不下只算诊断，绝不挡 handoff。
+仍不写任何 MMIO，GCC 只记录不解析。
 
 另外记一条：bootargs 里现在是 `quiet loglevel=3`，而 `edl-devices.json` 的
 `diagnosticMode=verbose` 对应**菜单里的 `Linux 诊断模式` 条目**（会补
