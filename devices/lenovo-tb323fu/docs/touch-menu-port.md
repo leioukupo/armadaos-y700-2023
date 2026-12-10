@@ -328,8 +328,15 @@ cmake -S tests -B build/host-tests -G Ninja && cmake --build build/host-tests -j
 拿到新代码**。约定：
 
 1. **本地仓库 `y700-gen5` 是唯一真源**，每轮改动先在那里提交（不推送）。
-2. 到构建机用「按文件覆盖」：OneSSH 的 `file_write` / `file_edit` 把改动的文件写进
-   `/srv/y700/kshim/src/`（工作树），再 rsync 方向是 **仓库 → 工作树**，反向不要同步。
+2. **已升级为 git bundle 直连**（2026-12-10，比逐文件 `file_write` 原子且省得多）：
+   开发容器里
+   `git bundle create /tmp/y700-gen5-ahead.bundle upstream/main..y700-gen5`
+   → `scp` 到 `comfyui:/srv/y700/transport/`
+   → 在 `/srv/y700/repo` 里 `git fetch <bundle> y700-gen5 && git reset --hard FETCH_HEAD`。
+   为此在 comfyui 的 `/root/.ssh/authorized_keys` 加了容器专用密钥
+   （`~/.ssh/comfyui-sync`，注释 `y700-gen5-sync-from-devcontainer`；容器 `~/.ssh/config` 里是
+   `Host comfyui`）。**这条通路是临时方便，不用了就从那行 authorized_keys 删掉。**
+   之后 rsync 方向仍是 **仓库 → 工作树**（exclude 必须带前导斜杠锚定），反向不要同步。
 3. 每轮构建产物落 `/srv/y700/g5/artifacts/`，sha256 记进轮次表。
 4. 等实机验证完成，再 `git push -u origin y700-gen5`；届时 comfyui 侧改回 `git pull` + rsync。
 5. 任何时候都不要把 `/srv/y700/kshim/src` 里的手工改动当作可以累积的资产——它是一次性构建树，
@@ -436,20 +443,31 @@ witness 路径 `/sys/firmware/devicetree/base/chosen/armada,boot-witness`）。
 且五代 `extraArgs`/`earlyDrivers` 都是现成的 —— 说明 runtime 侧本来就具备"早加载固件"的机制，
 host-download 用的 blob 可以从同一份文件取（sha 已有官方记录，可直接做构建校验）。
 
-### `boot_a` 里还有第二段：启动链补丁容器（新增红线）
+### 更正：不存在"第二段启动链补丁容器"（上一轮的误判）
 
-runtime 之后紧跟一段 **3,298,044 字节**的容器（另一个 `ANDROID!` + `ARMd` 头）：
+上一轮记录说 runtime 之后紧跟一段 3,298,044 字节的 `ANDROID!` + `ARMd` 容器 —— **这是错的**。
+按 manifest 逐条目定位后，容器在 `0x2ad01dc` 就结束了（解压总长 44,892,636 B），
+runtime 之后只剩 476 字节：两个 64 B 选择器存根 + 60 B manifest 头 + 4 条 `56+nameLen` 条目。
 
-```
-标记    ：KSCFGR1 / KSBOOTL1 / ARMUPD1 / 7fELF / VNDRBOOT / AVB0
-引用分区：xbl_b、abl_a、xbl_config_a、vendor_boot_a、vbmeta_a、init_boot_a
-自带驱动：qcom,spmi-pmic-arb、qcom,canoe-spmi-pmic-arb、pinctrl/tlmm、
-          "Configuring GPIO %d: FuncSel=%d, OutputEnable=%d, Pull=%d, DriveStrength=%d"
-cmdline ：armada.deployment=default/ 、 boot=UUID= 、 ostree=/ostree/armada/
-```
+那些标记其实是 **4 MiB shim 自己 rodata 里的字符串常量**，都能在源码里对上：
 
-**重写 `boot_a` 必须原样保留这一段，只替换其中 4 MiB 的 runtime。**
-丢掉它，轻则只能启动 Android，重则启动链损坏。列为 R0.7 的验收项。
+| 标记 | 出处 | 出厂 runtime 内偏移 | 我们 R0 自研 runtime 内偏移 |
+|---|---|---|---|
+| `KSCFGR1` | `src/core/storage_config.c`（启动器设置记录） | `0xdaf68` | `0xce910` |
+| `KSBOOTL1` | `src/core/storage_config.c`（`KSHIM_BOOTLOG_MAGIC`） | `0xdaf70` | `0xce918` |
+| `ARMUPD1` | `src/include/update_trial.h`（升级试用记录） | `0xdaf80` | `0xce928` |
+| `VNDRBOOT` / `AVB0` | `src/core/storage_ab.c`（校验 vendor_boot / vbmeta 分区魔数） | `0xdaf50` | `0xce8f8` |
+
+顺带一个好消息：自研 runtime 里同一批魔数都在，说明"存储 / 设置 / 升级试用"这套机制
+**没有**被我们的构建丢掉 —— 自研 runtime 是出厂 runtime 的正当替身（源码树也确认是同一棵，
+`runtimeSource = devices/lenovo-tb323fu/boot/kshim-success-source`）。
+
+于是重写 `boot_a` 的不变量收敛成一条，且可以机器判定：
+
+> **解压后的容器里，只有 `[0x26d0000, 0x2ad0000)` 这 4 MiB 变；其余字节、manifest、AVB vbmeta 块
+> 全部逐字节不变。**
+
+这条由 `devices/lenovo-tb323fu/boot/boot-shim-swap.py` 的闸门 I1–I5 强制，不再靠人盯。
 
 ### 实机锁与 root 状态（2026-12-09，adb 序列号 `HA2PT55G`，当时在 Android 侧）
 
@@ -472,12 +490,38 @@ cmdline ：armada.deployment=default/ 、 boot=UUID= 、 ostree=/ostree/armada/
 USB 实测：comfyui（192.168.31.3）上 `adb` 认到 `17ef:7fde Lenovo LEGION Y700 Gen5`；
 设备在 Android 时 ArmadaOS 的 22 端口关闭，两侧切换靠启动器菜单或热键。
 
+### AVB 实测：boot / init_boot 的 hash descriptor 在这台机器上不构成闸门
+
+这条回答"改 `boot_a` 会不会让 locked 机器变红或不启动"，全部来自实测
+（国行 ZUXOS 2.0.12.088，`flash.locked=1` + `verifiedbootstate=green`）：
+
+1. `vbmeta_a`（板上与安装前回读**逐字节一致**，sha `8284418a…`）里对 **boot 用的是 Chain Partition
+   descriptor**（rollback location 3，内嵌 pubkey sha1 `8fcb864f…`），不是 hash descriptor ——
+   所以 boot 的校验材料在 boot 自己的 `AVBf` footer + vbmeta 块里。
+2. boot 自带的 hash descriptor：`img_size=39,976,960`、`salt=c77d542d…`、`digest=8edebf60…`。
+   * 安装前回读 `boot_a.bin`：`sha256(salt ‖ partition[0:39,976,960]) = 8edebf60…` —— **命中**，原厂自洽。
+   * 板上正在跑的 `boot_a`（`88bb20d1…`）：同一算法得 `2e752b5b…` —— **不命中**。
+     安装器把那 2,432 B 的 vbmeta 块整体搬到新位置（footer 的 `original_image_size` 与
+     `vbmeta_offset` 都 = 17,293,312），**descriptor 内容一个字没改**，
+     也就是说明知哈希对不上照样发布。
+3. 更直接的旁证：`init_boot_a` 是 `vbmeta_a` 里**直接的 Hash descriptor**（2,904,064 B / digest `73f051e7…`）。
+   安装后板上那份在哈希覆盖区内确实被改过：`sha256(salt ‖ online[:2904064]) = e1d01c0d…` ≠ `73f051e7…`
+   （按 1 MiB 分块比对，第 0/1/2 块都变了；回读那份能命中 `73f051e7…`，所以不是我校验方法错）。
+   机器照样 `locked + green` 正常启动。
+4. 安装器**没有**动启动链本身：`abl_a` `xbl_a` `xbl_config_a` `vbmeta_a` `vendor_boot_a` `dtbo_a`
+   与安装前 EDL 回读逐字节一致（sha 见轮次页台账）。
+
+⇒ **换 `boot_a` 里那 4 MiB 不会触发 AVB 变红/拒绝启动。** 这不是推测，而是"已经有人改了这两个
+   分区的受保护字节、设备照样 green"的观测事实。
+   尽管如此，替换工具仍然**原样保留 vbmeta 块**、只在载荷变长时才移动 footer 字段，
+   不去把宽松性当依赖 —— 万一某次固件更新收紧了校验，我们的产物结构上仍是合规的。
+
 ### 两份 boot_a 哈希的差异已解释（不是有人写了分区）
 
 | 来源 | `boot_a` | `boot_b` | 状态 |
 |---|---|---|---|
 | EDL 回读（12-09 13:05） | `5173be64…`：`ANDROID!`，`0x1000` 处是 `MZ` EFI 内核，**无 kshim 串** | `425382d5…`：**整片全零** | 安装前原厂（只占 A 槽） |
-| 在线 dd（12-09 18:18） | `88bb20d1…`（gzip：Linux + runtime + 启动链容器） | 同为 `88bb20d1…` | 安装后（安装器写两槽） |
+| 在线 dd（12-09 18:18） | `88bb20d1…`（gzip：MBKP 容器 = 原厂 Android base + 4 MiB shim + 两个 boot-disk 选择器 + KPMF manifest） | 同为 `88bb20d1…` | 安装后（安装器写两槽） |
 
 两条好处：① 打包缺的"本机原厂 Android boot"签名源就在回读里
 （`comfyui:/srv/y700/g5/edl-backup/images/lun4/boot_a.bin`，已复制成 `/srv/y700/g5/r07a/inputs/stock-boot.bin`）；
@@ -488,15 +532,18 @@ devprg 在 `/srv/y700/g5/devprg/devprg_legion-y700-5-2.0.11.043/`，进 9008 用
 ### 实测：设备上的 boot_a 是 **4 条目 manifest**，不是 `build_offline_boot.py` 的 8/9 条目布局
 
 把在线 `boot_a`（`88bb20d1…`）`0x1000` 起的 gzip 段解开得 44,892,636 B 的 MBKP patched Image，
-用仓库 `build_offline_boot.py` 自带的 `parse_manifest()` 解析，结果：
+按 vendored packer 的 `inc/manifest.h` 结构解析（现在的权威解析在
+`devices/lenovo-tb323fu/boot/boot-shim-swap.py`），结果：
 
 ```
-manifest @ 0x2ad0080   v0.1  count=4  default=1  timeout=8000
-backup(u64×5) = [0x147dfc1d…?, 40697856, 0, 0, 0]
-[0] off=0x00000000 size=39,954,944 type=1(LINUX)  flags=0x5(BASE|EXEC) align=21  name="原厂 Android"
-[1] off=0x02ad_e00 size=64        type=7          flags=0x4           align=3   name="菜单 Linux"
-[2] off=0x02ad_e40 size=64        type=7          flags=0x4           align=3   name="Linux 诊断模式"
-[3] off=0x026d0000 size=4,194,304 type=3(SHIM)    flags=0x4           align=2   name="Attached Shim"
+KPMF @ 0x2ad0080（共 348 B）  v0.1  count=4  default=1  timeout=8000
+baseImage: instructions=0x147dfc19fa405a4d  imageSize=40,697,856
+           manifestOffset=0  manifestSize=0  shimOffset=0
+[0] off=0x00000000 size=39,954,944 type=1 LINUX              flags=0x5(BASE|EXEC) align=21  "原厂 Android"
+[1] off=0x02ad0000 size=64         type=7 BOOT_DISK_SELECTOR flags=0x4(EXEC)      align=3   "机身 Linux"
+[2] off=0x02ad0040 size=64         type=7 BOOT_DISK_SELECTOR flags=0x4(EXEC)      align=3   "Linux 诊断模式"
+[3] off=0x026d0000 size=4,194,304  type=3 SHIM               flags=0x4(EXEC)      align=2   "Attached Shim"
+容器结束 0x2ad01dc == 解压总长 44,892,636 B（manifest 尾与容器尾对齐）
 ```
 
 含义与影响（都是硬事实）：
@@ -504,39 +551,57 @@ backup(u64×5) = [0x147dfc1d…?, 40697856, 0, 0, 0]
 1. **base 条目就是原厂 Android 内核**：`39,954,944` 字节，与从 EDL 回读 `boot_a.bin` 切出的
    `stock_boot[0x1000:0x1000+kernel_size]` 完全同尺寸 —— 签名源与 base 都对得上。
 2. **kShimC runtime 在 `0x26d0000`，4 MiB，条目名 `Attached Shim`**，与 sha `086fba1d…` 一致。
-3. **两个 Linux 菜单条目只有 64 字节的 type=7 别名描述**，Linux 内核/initramfs/dtb **不在这个容器里**，
-   而是启动器自己去 `ARMADA_BOOT`(ext4) 读 —— 这解释了为什么 44.9 MB 的镜像里只有 40 MB 的 Android base。
+3. **两个 Linux 菜单条目只有 64 字节的 type=7 选择器存根**（`机身 Linux`、`Linux 诊断模式`），
+   Linux 内核/initramfs/dtb **不在这个容器里**，而是启动器去 `ARMADA_BOOT`(ext4) 读
+   （`boot_disk_load.c` / `boot_disk_manifest.c`，磁盘侧记录魔数 `ARMBTV1`）——
+   这解释了为什么 44.9 MB 的容器里只有 40 MB 的 Android base。
 4. `build_offline_boot.py` 产出的是 **8 条目 / 9 条目**（内嵌 DTB 与 External Initramfs），
    与本机的 4 条目布局不同；**所以不能用它来重打本机这块 boot_a**，否则会换掉整套引导布局。
-5. `packages/kshim-tools/vendor` 那份 `UnpackTool` 直接拒绝这个镜像：`invalid Manifest entry`
-   （版本/条目类型不匹配）。所以也不能靠它做往返。
+5. `UnpackTool` 拒绝这个镜像的真因已定位：**`type=7` 不在 vendored packer 的枚举里**
+   （`manifest.h` 只到 `MF_ENTRY_TYPE_MANIFEST = 6`）。所以板上这块 boot_a 是用比仓库 vendored
+   版更新的 packer 打的，`packages/kshim-tools/vendor/packer` 那份既不能解也不能重打。
+6. `baseImage.imageSize = 40,697,856` 恰好等于 shim 槽起点 `0x26d0000` —— 补丁器把 shim 直接
+   接在 base image 声明的末尾（base 条目实际 39,954,944 B，中间 742,912 B 是对齐填充）。
 
-因此 R0.7a 改成**外科式替换**，判据不变：
+因此 R0.7 改成**外科式替换**，判据（2026-12-10 修正版）：
 
-- 写一个小工具：解析这 4 条目 manifest → 只替换 `[3] Attached Shim` 的 4 MiB 载荷 →
-  重新生成 gzip 段 → 用 `repack_boot_v4.py` + `avbtool.py` 重新套 Android v4 外壳并**恢复原厂签名材料**。
-- 闸门一轮：把 shim 换成**同一份**再重打，要求"结构等价"（manifest 逐字段一致、base 与两个别名条目逐字节一致、
-  shim 区一致）。gzip 重压会让外层字节变化，这可以接受，但必须能说清差异只在压缩层，
-  并且 AVB/vbmeta 处理与原厂一致 —— 说不清就不写设备。
-- 只有闸门过了，才把 R1a 的 runtime 换进去。
+- 只换 `[3] Attached Shim` 的 4 MiB 载荷，其余一切不动（见上文的不变量）。
+- 外层 gzip **不要求**字节级复现：原厂 member 头是 `CM=8 FLG=0x00 MTIME=0 XFL=0 OS=10`，
+  遍历 zlib level 1-9 × memLevel 8/9 × strategy 0-3（mtime=0）无一命中，最接近的
+  `level=3 memLevel=8 strategy=0` 得 17,339,061 B（差 53,192 B）。`OS=10` 说明写它的不是
+  GNU gzip/zlib，压缩器身份未知且不可得 —— 所以判据改为**解压后结构等价**，
+  并明确"差异只允许出现在压缩层"。
+- 闸门轮先换成**同一份** runtime；过了才换 R1a 的 runtime。
 
 ### R0.7a 空操作重打包闸门（先证明打包链可复现，再换 runtime）
 
-`kshim-build-boot.py` 是**四代专用**（`REQUIRED_COMPATIBLE = lenovo,elden / qcom,sm8750`，
-明确禁止 `lenovo,baldur`、`qcom,kaanapali`），五代必须走
-`devices/lenovo-tb323fu/boot/star-chart-build/build_offline_boot.py`（需要 `--stock-boot`、
-`--stock-image`、`--linux-image`、`--runtime`、`--internal-dtb`、`--tf-dtb`、`--initrd`、
-`--packer/--unpacker/--repacker/--avbtool`、`--out`，自带逐字节往返自检）。
+排除过程（保留作为教训）：`kshim-build-boot.py` 是**四代专用**
+（`REQUIRED_COMPATIBLE = lenovo,elden / qcom,sm8750`，明确禁止 `lenovo,baldur`、`qcom,kaanapali`）；
+`devices/lenovo-tb323fu/boot/star-chart-build/build_offline_boot.py` 虽然面向五代，
+但它产出 **8/9 条目**布局（内嵌 DTB 与 External Initramfs），与本机这块 4 条目 boot_a 不是一回事，
+**用它重打等于换掉整套引导布局** —— 两条都不能用，所以下面改成外科式替换。
 
 打包器已在构建机用仓库内 vendored 源码本机编译成功：`packages/kshim-tools/vendor/packer`
 `cmake -DBUILD_SHIMS=OFF` → `/srv/y700/g5/packer-host/{MultiBootKernelPatcher,UnpackTool}`（x86-64 静态）。
 坑：`UnpackTool` 只接受 **MBKP 打过补丁的 arm64 Linux Image**，直接喂 boot_a 会报
 `Input is not an ARM64 Linux Image`；要先从 `0x1000` 取 `kernel_size` 那段 gzip、解开（本机得 44,892,636 字节）再解包。
 
-**闸门判据**：用**当前 runtime**（`086fba1d…`）重打出来的 boot 必须与设备上正在跑的 `boot_a`
-（`88bb20d1…`）**逐字节相同**。只有这条过了，之后换 runtime 产生的差异才能确定就是我们改的东西。
-脚本已就位：`comfyui:/root/y700-tools/r07a-repack-dryrun.sh`（还缺 `vmlinuz`、`initramfs.img`、
-`internal.dtb`、`tf.dtb`、`TB323FU.bin`、在线 `boot_a` 这几个输入 —— 需要平板回到 ArmadaOS 侧取）。
+**闸门判据（已修正并执行）**：不再要求逐字节复现外层 gzip（理由见上一节），
+改为解压后结构等价。工具已落到 git：`devices/lenovo-tb323fu/boot/boot-shim-swap.py`
+（只用 stdlib，三个子命令 `inspect` / `swap` / `verify`）。它按 `manifest.h` 的结构解析 KPMF，
+只替换 SHIM 槽，闸门 I1–I5：容器长度不变 / 槽外字节不变 / manifest 字节不变 /
+vbmeta 字节不变 / 新 runtime 是合法 ARM64 Image 且装得下。
+
+**R0.7a 闸门：PASS（2026-12-10，未写设备）**
+
+```
+输入  boot_a 分区 88bb20d1…  容器 f87ac29c…  shim 槽 086fba1d…
+换入  同一份 runtime TB323FU.bin 086fba1d…
+输出  分区 ab258f99…          容器 f87ac29c…（与输入逐字节一致）
+外层  gzip member 17,285,869 → 16,624,284（level 6，小 661,585 B），kernel_size 字段同步更新
+      vbmeta_offset 仍在 0x107e000，footer 字段未动；footer 前余量 83,367,488 B
+闸门  I1 I2 I3 I4 I5 全 true；identity_swap=true；outer_gzip_bytes_identical=false（仅压缩层）
+```
 
 ## 尚未确定的事实（需要实机或固件才能定）
 
