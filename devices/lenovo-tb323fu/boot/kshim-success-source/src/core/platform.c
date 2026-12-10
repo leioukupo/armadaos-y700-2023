@@ -484,7 +484,7 @@ static void nvt_probe_report(const struct kshim_resources *r)
 #if CONFIG_KSHIM_TB323FU_NVT_MUX_PROBE
             /* Round 6a consumes this boot's own measurement: no snapshot means
              * no writes. Whatever it does, it puts the cells back. */
-            struct kshim_se_mux_probe mux;
+            kshim_se_mux_probe_t mux;
             if (kshim_se_mux_probe(nvt_mmio_read, nvt_mmio_write, NULL, &mmio, &mux) == 0) {
                 kshim_se_mux_record(&mux);
                 kshim_se_mux_report(&mux);

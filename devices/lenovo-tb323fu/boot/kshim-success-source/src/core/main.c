@@ -11,6 +11,7 @@
 #include <boot_metrics.h>
 #include <boot_witness.h>
 #if defined(CONFIG_KSHIM_TOUCH_NVT_SPI) && CONFIG_KSHIM_TOUCH_NVT_SPI
+#include <tb323fu_se_mux.h>
 #include <touch_nvt.h>
 #endif
 #include <kshim_mmu.h>
