@@ -26,6 +26,17 @@ Android 侧 adb 复核（`HA2PT55G`）：`ro.boot.verifiedbootstate=green`、
 **PASS（层1，三条路全通）** | |
 | R0.7b-3 | 2026-12-10 | **层3（R1a-obs `7f8dd04d…`）上机**：拿 SM8850P 的 SE/clock/pin 事实 | `7f8dd04d…` → 镜像 `a644c04f…` | 只写 `boot_a`（`boot_b` 未动） | 写入与读回都正确（`ab258f99 → a644c04f`），但**重启后落到 Android，ArmadaOS 起不来**（2.5 分钟不可达）；Android 侧仍 `slot_suffix=_a`、`verifiedbootstate=green`，说明启动器跑了并 handoff 到 base Android。根因：我们这份 runtime **没有磁盘引导** —— `strings` 对比出厂那份：`armada,boot-source` 1→**0**、`ext4` 2→**0**、契约标记 `ARMADA_LINUX_MIRROR_V1` 缺失。所以 type=7 的「机身 Linux」条目无法 staging，回落 `[0] 原厂 Android` | **FAIL（构料不全，非引导链问题）** | |
 | R0.7b-3-fix | 2026-12-10 | 按官方 recipe 重建带磁盘引导的 R1a-obs runtime | 构建中 | 不写 | 官方 `build_files/build-edl-runtime.sh` 才是出货构法：pinned BearSSL `7bea48e5e850ab4cafbe68d3765cdaba13a86d6f` + 用仓库内**公钥** `system_files/etc/pki/containers/armadaos-freedom.pub` 生成 `armada_disk_boot_key.h`，再加 `-DKSHIM_STANDALONE=OFF -DKSHIM_RUNTIME_SLOT_SIZE=0x400000 -DKSHIM_UEFI_PAYLOAD= -DCMAKE_BUILD_TYPE=Release` 与 `runtimeCmakeArgs`；脚本还硬性要求 `ARMADA_LINUX_MIRROR_V1` 标记与 5 个 `*:BOOL=OFF` | **PASS（构料对齐）**：`e42736a6e90506a5b39eb7479102c1dfb1d87b961a4e15191f56a0a021b394fe`，4 MiB、0 未决符号、5 个 cache 键 OFF。与出厂 runtime 的 20 项特征串**逐项相等**（缺项 0）：`ARMADA_LINUX_MIRROR_V1` 1/1、`armada,boot-source` 1/1、`armada,root-medium` 1/1、`ext4` 2/2、`KSCFGR1` 2/2、`KSBOOTL1` 2/2、`ARMUPD1` 2/2、`VNDRBOOT` 1/1、`AVB0` 1/1、`kshim,boot-timing-ms` 1/1、`kshim,mmu-early` 1/1、`boot-witness` 1/1、`ramoops` 8/8、`qcom,kaanapali` 2/2、`lenovo,baldur` 1/1（`ARMBTV1/ARMDEP1/novatek_ts_fw/nt36536` 两边都是 0）。候选镜像 `boot_a-r1aobs-disk.img` = `3f9bcb61…`（容器 `4e304c15…`），闸门 I1–I5 全 true | |
+| R0.7b-3b | 2026-12-10 | **层3b（构料等同的 R1a-obs `e42736a6…`）上机**：自研 runtime 是否即插即用 + 拿触摸事实 | runtime `e42736a6…` → 镜像 `3f9bcb61…`（容器 `4e304c15…`） | 只写 `boot_a`（`boot_b` 仍 `88bb20d1…`） | 写入/读回一致（`ab258f99 → 3f9bcb61`）；重启 **80 秒自动回到 ArmadaOS**（磁盘引导走通）；`/chosen` 里出现 `kshim,nvt-dt-v1`/`-bus`/`-clock-0`，解码器与原始 hexdump 交叉验证一致 | **PASS：自研 runtime 是出厂 runtime 的即插即用替身（这次有证据）** | |
+| R1a-事实 | 2026-12-10 | 启动器眼中的**固件 DT** 触摸事实（首次实测） | — | 只读 | SE=`0x1a80000+0x4000`；bus compatible=`qcom,spi-geni`（Linux 侧是 `qcom,geni-spi`）；`pen-support`=真；reset=`gpio66 @ 0xf042004` ⇒ **固件里 TLMM 基址是 `0xf000000`，不是 Linux 侧的 `0xf100000`**；GCC=`0x100000+0x1f4200`；clocks=`[128]` 且名字是 `se-clk`（Linux 侧是 se=132 / ahb=133） | 已取到，见下条缺口 | |
+| R1a-缺口 | 2026-12-10 | 解析器三处与固件 DT 对不上（R1b 之前必须修） | — | — | ① `spi-max-frequency` 在**父节点**（`tb323fu_android_touch.c` 早就知道并就地改 19.2M→4.8M），而 `touch_nvt.c` 只查子节点 ⇒ 上报 0 Hz；② 固件节点没有 `irq-gpios`，中断要从 `interrupts`（SE 的 GSI 中断）+ pinctrl 状态里找 ⇒ 上报 `int=none`；③ pinctrl 解析出 `[66, 66]` 重复且没抓到 int 脚（Linux 侧是 158） | 待修（R1a-fix） |
+
+### R1a-fix 的取材办法（避免再猜）
+
+`dtbo_a.bin` 里只有 overlay（DTB magic 在 `0x780`、`0x59df2` … 多份），切不出合并后的基树。
+真正的"启动器视角固件 DT"要从 **Android 侧 root 拉 `/proc/device-tree`（=`/sys/firmware/devicetree/base`）**：
+那是 ABL 合并 base+dtbo 之后交给 Android 的同一棵树。拿到后用 `dtc -I dtb -O dts` 反解，
+直接照它修解析器，并从同一份里读 GCC clock cells 与 TLMM 基址喂给 R1b。
+
 | R1b | | 认领 SPI19 SE + pinmux + clock，读 chip ver / trim | | | `kshim: nvt stage=… id=…` | 阻塞：缺 SM8850P GCC 表 | |
 | R2 | | 复位脉冲（gpio66）+ int（gpio158），读 FWINFO 与 x_max/y_max | | | `nvt: fwinfo …` | | |
 | R3 | | host-download `novatek_ts_fw.bin`，等 `st=a3` | | | `nvt: dl step=… err=0` / `run st=a3 polls=…` | | |
