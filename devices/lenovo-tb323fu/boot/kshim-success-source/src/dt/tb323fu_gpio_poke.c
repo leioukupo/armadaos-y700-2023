@@ -66,6 +66,21 @@ int kshim_gpio_poke(kshim_gpio_reader read, kshim_gpio_writer write,
     out->io_before = io_now;
     out->oe_was_out = (ctl_now & KSHIM_G5_TLMM_CTL_OE) != 0;
 
+    /* 层7b baseline: TLMM's own interrupt cells for both pins. Loads only -- an
+     * ack would be a write, and this round writes nothing here. The reset pin
+     * is read the same way as a control: 层7 proved we create an edge on that
+     * pad, so if TLMM latches anything un-enabled, it has to latch that one. */
+    uint64_t int_cfg = int_ctl + KSHIM_G5_TLMM_INTR_CFG_OFF;
+    uint64_t int_stat = int_ctl + KSHIM_G5_TLMM_INTR_STAT_OFF;
+    uint64_t rst_cfg = ctl + KSHIM_G5_TLMM_INTR_CFG_OFF;
+    uint64_t rst_stat = ctl + KSHIM_G5_TLMM_INTR_STAT_OFF;
+    out->int_intr_cfg_addr = int_cfg;
+    out->int_intr_stat_addr = int_stat;
+    out->int_cfg_before = read(int_cfg, context);
+    out->int_stat_before = read(int_stat, context);
+    out->rst_cfg_before = read(rst_cfg, context);
+    out->rst_stat_before = read(rst_stat, context);
+
     /* Released, first time through: set the latch, then enable the driver --
      * upstream's order in msm_gpio_direction_output(), so the pad never comes
      * out of input driving a stale value. */
@@ -98,10 +113,29 @@ int kshim_gpio_poke(kshim_gpio_reader read, kshim_gpio_writer write,
     out->latch_release_ok = (out->rb_release & KSHIM_G5_TLMM_IO_OUT) != 0;
     out->pad_release_ok = (out->rb_release & KSHIM_G5_TLMM_IO_IN) != 0;
     out->int_io_at_release = read(int_io, context);
+    out->int_stat_at_release = read(int_stat, context);
     if (delay) delay(context, KSHIM_GPIO_INT_LATE_MS);
     /* A controller coming out of reset announces itself some time after the
-     * edge, so the line is sampled a second time once that window has passed. */
-    out->int_io_late = read(int_io, context);
+     * edge. Rather than one more single sample -- which can miss a short pulse
+     * outright -- the line is then walked in a short burst, and the burst is
+     * summarised (levels seen, transitions seen) instead of dumped. */
+    unsigned low = 0U, high = 0U, transitions = 0U;
+    uint32_t previous = 0U;
+    bool have_previous = false;
+    for (unsigned i = 0; i < KSHIM_GPIO_INT_BURST_SAMPLES; ++i) {
+        uint32_t sample = read(int_io, context);
+        if (i == 0U) out->int_io_late = sample;
+        if (sample & KSHIM_G5_TLMM_IO_IN) ++high; else ++low;
+        if (have_previous && ((sample ^ previous) & KSHIM_G5_TLMM_IO_IN)) ++transitions;
+        previous = sample;
+        have_previous = true;
+        if (delay) delay(context, KSHIM_GPIO_INT_BURST_GAP_MS);
+    }
+    out->burst_samples = KSHIM_GPIO_INT_BURST_SAMPLES;
+    out->burst_low = low;
+    out->burst_high = high;
+    out->burst_transitions = transitions;
+    out->int_stat_after_window = read(int_stat, context);
 
     /* Hand both cells back: direction first (this boot's exact CTL word, which
      * puts the pad back to being an input), then the latch. */
@@ -115,6 +149,10 @@ int kshim_gpio_poke(kshim_gpio_reader read, kshim_gpio_writer write,
     out->int_ctl_after = read(int_ctl, context);
     out->int_ctl_stable = out->int_ctl_after == basis->ctl[is];
     out->int_io_after_restore = read(int_io, context);
+    out->int_cfg_after = read(int_cfg, context);
+    out->int_stat_after_restore = read(int_stat, context);
+    out->rst_cfg_after = read(rst_cfg, context);
+    out->rst_stat_after_window = read(rst_stat, context);
 
     out->attempted = true;
     out->refused = false;
@@ -125,6 +163,22 @@ int kshim_gpio_poke(kshim_gpio_reader read, kshim_gpio_writer write,
         if (samples[i] & KSHIM_G5_TLMM_IO_IN) out->int_went_high = true;
         else out->int_went_low = true;
     }
+
+    /* The latch question, both sides. "Nothing changed" on the observer alone
+     * would be ambiguous; the control pin says whether an un-enabled TLMM latch
+     * can be seen at all on this SoC. */
+    out->int_stat_changed = out->int_stat_after_restore != out->int_stat_before ||
+                            out->int_stat_at_release != out->int_stat_before ||
+                            out->int_stat_after_window != out->int_stat_before;
+    out->int_raw_before = (out->int_stat_before & KSHIM_G5_TLMM_ISTAT_RAW) != 0;
+    out->int_raw_after = ((out->int_stat_at_release | out->int_stat_after_window |
+                           out->int_stat_after_restore) & KSHIM_G5_TLMM_ISTAT_RAW) != 0U;
+    out->rst_stat_changed = out->rst_stat_after_window != out->rst_stat_before;
+    out->rst_raw_before = (out->rst_stat_before & KSHIM_G5_TLMM_ISTAT_RAW) != 0;
+    out->rst_raw_after = (out->rst_stat_after_window & KSHIM_G5_TLMM_ISTAT_RAW) != 0;
+    out->int_cfg_untouched = out->int_cfg_after == out->int_cfg_before;
+    out->rst_cfg_untouched = out->rst_cfg_after == out->rst_cfg_before;
+    out->burst_edge = out->burst_transitions != 0U;
     return 0;
 }
 
@@ -162,11 +216,25 @@ void kshim_gpio_poke_report(const kshim_gpio_poke_t *p)
            "low=%s high=%s ctl=%s\n", p->int_pin,
            (unsigned long)(p->int_ctl_addr + KSHIM_G5_TLMM_IO_OFF), p->int_io_at_high,
            p->int_io_at_low, p->int_io_at_release, p->int_io_late,
-           (int)p->int_io_after_restore, poke_yes(p->int_went_low),
+           p->int_io_after_restore, poke_yes(p->int_went_low),
            poke_yes(p->int_went_high), poke_yes(p->int_ctl_stable));
+    printf("gpio poke burst n%u low=%u high=%u edges=%u\n", p->burst_samples,
+           p->burst_low, p->burst_high, p->burst_transitions);
+    printf("gpio poke istat p%u %lx: before %08x rel %08x win %08x back %08x "
+           "changed=%s raw %s->%s cfg_untouched=%s\n", p->int_pin,
+           (unsigned long)p->int_intr_stat_addr, p->int_stat_before,
+           p->int_stat_at_release, p->int_stat_after_window, p->int_stat_after_restore,
+           poke_yes(p->int_stat_changed), poke_yes(p->int_raw_before),
+           poke_yes(p->int_raw_after), poke_yes(p->int_cfg_untouched));
+    printf("gpio poke ctrl p%u istat %lx: before %08x after %08x changed=%s "
+           "raw %s->%s cfg_untouched=%s\n", p->reset_pin,
+           (unsigned long)(p->reset_ctl_addr + KSHIM_G5_TLMM_INTR_STAT_OFF),
+           p->rst_stat_before, p->rst_stat_after_window, poke_yes(p->rst_stat_changed),
+           poke_yes(p->rst_raw_before), poke_yes(p->rst_raw_after),
+           poke_yes(p->rst_cfg_untouched));
 }
 
-#define KSHIM_GPIO_POKE_CELLS 25U
+#define KSHIM_GPIO_POKE_CELLS 43U
 
 int kshim_gpio_poke_export(void *fdt)
 {
@@ -195,7 +263,16 @@ int kshim_gpio_poke_export(void *fdt)
                      (GpioPoke.ctl_restored_ok ? KSHIM_GPIO_FLAG_CTL_RESTORED : 0U) |
                      (GpioPoke.int_ctl_stable ? KSHIM_GPIO_FLAG_INT_CTL_STABLE : 0U) |
                      (GpioPoke.int_went_low ? KSHIM_GPIO_FLAG_INT_LOW : 0U) |
-                     (GpioPoke.int_went_high ? KSHIM_GPIO_FLAG_INT_HIGH : 0U);
+                     (GpioPoke.int_went_high ? KSHIM_GPIO_FLAG_INT_HIGH : 0U) |
+                     (GpioPoke.int_stat_changed ? KSHIM_GPIO_FLAG_INT_STAT_CHANGED : 0U) |
+                     (GpioPoke.int_raw_before ? KSHIM_GPIO_FLAG_INT_RAW_BEFORE : 0U) |
+                     (GpioPoke.int_raw_after ? KSHIM_GPIO_FLAG_INT_RAW_AFTER : 0U) |
+                     (GpioPoke.rst_stat_changed ? KSHIM_GPIO_FLAG_RST_STAT_CHANGED : 0U) |
+                     (GpioPoke.rst_raw_before ? KSHIM_GPIO_FLAG_RST_RAW_BEFORE : 0U) |
+                     (GpioPoke.rst_raw_after ? KSHIM_GPIO_FLAG_RST_RAW_AFTER : 0U) |
+                     (GpioPoke.int_cfg_untouched ? KSHIM_GPIO_FLAG_INT_CFG_UNTOUCHED : 0U) |
+                     (GpioPoke.rst_cfg_untouched ? KSHIM_GPIO_FLAG_RST_CFG_UNTOUCHED : 0U) |
+                     (GpioPoke.burst_edge ? KSHIM_GPIO_FLAG_BURST_EDGE : 0U);
     record[at++] = cpu_to_fdt32(KSHIM_GPIO_POKE_EXPORT_VERSION);
     record[at++] = cpu_to_fdt32(flags);
     record[at++] = cpu_to_fdt32(GpioPoke.reset_pin);
@@ -221,6 +298,27 @@ int kshim_gpio_poke_export(void *fdt)
     record[at++] = cpu_to_fdt32(GpioPoke.int_io_late);
     record[at++] = cpu_to_fdt32(GpioPoke.int_io_after_restore);
     record[at++] = cpu_to_fdt32(GpioPoke.int_ctl_after);
+    /* Appended by 层7b (v1's 25 cells keep their order): the interrupt latch
+     * cells of both pins -- addresses, then the readings around the pulse --
+     * then the burst summary of the interrupt pad. */
+    record[at++] = cpu_to_fdt32(poke_hi32(GpioPoke.int_intr_cfg_addr));
+    record[at++] = cpu_to_fdt32(poke_lo32(GpioPoke.int_intr_cfg_addr));
+    record[at++] = cpu_to_fdt32(GpioPoke.int_cfg_before);
+    record[at++] = cpu_to_fdt32(GpioPoke.int_cfg_after);
+    record[at++] = cpu_to_fdt32(poke_hi32(GpioPoke.int_intr_stat_addr));
+    record[at++] = cpu_to_fdt32(poke_lo32(GpioPoke.int_intr_stat_addr));
+    record[at++] = cpu_to_fdt32(GpioPoke.int_stat_before);
+    record[at++] = cpu_to_fdt32(GpioPoke.int_stat_at_release);
+    record[at++] = cpu_to_fdt32(GpioPoke.int_stat_after_window);
+    record[at++] = cpu_to_fdt32(GpioPoke.int_stat_after_restore);
+    record[at++] = cpu_to_fdt32(GpioPoke.rst_cfg_before);
+    record[at++] = cpu_to_fdt32(GpioPoke.rst_cfg_after);
+    record[at++] = cpu_to_fdt32(GpioPoke.rst_stat_before);
+    record[at++] = cpu_to_fdt32(GpioPoke.rst_stat_after_window);
+    record[at++] = cpu_to_fdt32(GpioPoke.burst_samples);
+    record[at++] = cpu_to_fdt32(GpioPoke.burst_low);
+    record[at++] = cpu_to_fdt32(GpioPoke.burst_high);
+    record[at++] = cpu_to_fdt32(GpioPoke.burst_transitions);
     if (at != KSHIM_GPIO_POKE_CELLS) return -EINVAL;
     char name[24];
     snprintf(name, sizeof(name), "kshim,gpio-poke-v%u", KSHIM_GPIO_POKE_EXPORT_VERSION);

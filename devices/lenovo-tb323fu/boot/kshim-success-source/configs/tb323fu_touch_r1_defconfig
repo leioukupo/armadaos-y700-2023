@@ -35,6 +35,9 @@ CONFIG_KSHIM_TB323FU_SE_MODE_PROBE=y
 # 输出使能在 CTL bit9 —— 只写 IO 格信号出不了芯片。所以两步都写、两步都还：
 # 写 IO 锁存 → 置 CTL bit9 → 10ms 低 → 释放 → 还 CTL 原值（脚退回输入）→ 还 IO 锁存原值。
 # 还原检查只比锁存位（bit0 是板子写的）；int(gpio158) 全程只读，含释放后 50ms 那一枪。
+# 层7b（同一次脉冲，纯只读）：两脚的 INTR_CFG(CTL+8)/INTR_STAT(CTL+0xC) 前后各读一次，
+# 问「未使能中断时 TLMM 锁不锁边沿」；gpio66 是对照（那条边沿是我们自己打的），
+# 再加 16 次 x 2ms 的 int 突发采样，别让短脉冲藏在两个采样点中间。
 CONFIG_KSHIM_TB323FU_GPIO_POKE=y
 # CONFIG_KSHIM_SMP is not set
 # CONFIG_KSHIM_UEFI_TEST_MENU is not set

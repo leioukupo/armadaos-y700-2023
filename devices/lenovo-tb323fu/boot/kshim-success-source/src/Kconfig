@@ -293,10 +293,16 @@ menu "Touch input"
           level (in_bit): it is published at every step as the evidence that the
           pulse actually left the chip, and it is deliberately not part of the
           restore check because the board, not we, writes it. The interrupt line
-          (gpio158) is only ever read -- four samples, one of them 50 ms after
-          the release edge -- and its mux has to still be plain GPIO or the
-          whole round is refused without a single write. Publishes
-          /chosen:kshim,gpio-poke-v1 (25 cells).
+          (gpio158) is only ever read, and its mux has to still be plain GPIO
+          or the whole round is refused without a single write.
+          层7b adds one read-only question to the same pulse: does TLMM latch an
+          edge in INTR_STAT (CTL+0xc, raw bit 4) while the interrupt is not
+          enabled at all? Both pins' INTR_CFG and INTR_STAT are read around the
+          pulse -- the reset pin is the control, because the edge on that pad is
+          the one this round provably creates -- and the interrupt pad is walked
+          in a short burst so a brief pulse cannot hide between two single
+          samples. Publishes /chosen:kshim,gpio-poke-v2: v1's 25 cells keep
+          their order, plus 18 for the latch cells and the burst summary.
 endmenu
 
 menu "Multicore"

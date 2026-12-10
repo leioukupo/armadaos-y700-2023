@@ -37,6 +37,16 @@
 #define KSHIM_G5_TLMM_IO_OFF        0x4U      /* in / out / status              */
 #define KSHIM_G5_TLMM_INTR_CFG_OFF  0x8U
 #define KSHIM_G5_TLMM_INTR_STAT_OFF 0xCU
+/* INTR_CFG / INTR_STAT fields (same PINGROUP()): intr_enable_bit = 0,
+ * intr_polarity_bit = 1, intr_detection bits 2..3, intr_target_bit = 8 in
+ * INTR_CFG; intr_status_bit = 0 and intr_raw_status_bit = 4 in INTR_STAT.
+ * The raw bit is the interesting one: it is TLMM's own latch of an edge.
+ * Whether it latches while the interrupt is NOT enabled is a hardware answer
+ * this board has not been asked yet -- 层7b asks it with a control pin whose
+ * edge we know we created ourselves. */
+#define KSHIM_G5_TLMM_ISTAT_STATUS  (1U << 0)
+#define KSHIM_G5_TLMM_ISTAT_RAW     (1U << 4)
+#define KSHIM_G5_TLMM_ICFG_ENABLE   (1U << 0)
 #define KSHIM_G5_TLMM_PIN_MAX       218U      /* gpio-ranges = <&tlmm 0 0 0xda> */
 
 /* Bit fields from PINGROUP() in pinctrl-kaanapali.c. They are bit

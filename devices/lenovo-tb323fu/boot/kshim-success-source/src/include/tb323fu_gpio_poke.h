@@ -31,6 +31,18 @@
  * is the sample that would catch a controller announcing itself after coming out
  * of reset. Its CTL cell is only ever read.
  *
+ * 层7b adds one more question, still without a single write to the interrupt
+ * side: does TLMM latch an edge in its INTR_STAT raw bit while the interrupt
+ * is not enabled at all? That decides whether the controller round can pick up
+ * an interrupt by *reading a register* instead of sampling the pad fast. The
+ * round reads both pins' INTR_CFG (before/after, must be bit-identical) and
+ * INTR_STAT (before, at the release edge, after the window, after the hand-back).
+ * Reading only gpio158 would leave "nothing moved" ambiguous between "the panel
+ * never spoke" and "the latch does not work un-enabled", so the pulse pin gpio66 --
+ * whose edge 层7 proved we created on the pad -- is read the same way as a
+ * control. On top, the interrupt pad is sampled in a short burst so a brief pulse
+ * between two single samples has a chance of being seen directly.
+ *
  * Everything is refusal-first: no measurement from this boot, a CTL that no
  * longer matches this boot's snapshot, or a mux that is not plain GPIO on either
  * pin means not a single write happens.
@@ -46,6 +58,8 @@
 #define KSHIM_GPIO_RESET_LOW_MS   10U   /* vendor-class reset width */
 #define KSHIM_GPIO_RESET_SETTLE_MS 1U   /* margin on each edge      */
 #define KSHIM_GPIO_INT_LATE_MS     50U  /* wait for a post-reset interrupt */
+#define KSHIM_GPIO_INT_BURST_SAMPLES 16U /* then look at the line a few times */
+#define KSHIM_GPIO_INT_BURST_GAP_MS   2U
 
 typedef struct {
     bool attempted;
@@ -72,6 +86,18 @@ typedef struct {
     uint32_t int_io_at_high, int_io_at_low, int_io_at_release;
     uint32_t int_io_late, int_io_after_restore;
     uint32_t int_ctl_after;
+
+    /* 层7b: the interrupt latch cells of both pins. Read only, never written. */
+    uint64_t int_intr_cfg_addr, int_intr_stat_addr;
+    uint32_t int_cfg_before, int_cfg_after;
+    uint32_t int_stat_before, int_stat_at_release, int_stat_after_window,
+             int_stat_after_restore;
+    uint32_t rst_cfg_before, rst_cfg_after;
+    uint32_t rst_stat_before, rst_stat_after_window;
+    uint32_t burst_samples, burst_low, burst_high, burst_transitions;
+    bool int_stat_changed, int_raw_before, int_raw_after;
+    bool rst_stat_changed, rst_raw_before, rst_raw_after;
+    bool int_cfg_untouched, rst_cfg_untouched, burst_edge;
 } kshim_gpio_poke_t;
 
 typedef uint32_t (*kshim_gpio_reader)(uint64_t address, void *context);
@@ -88,7 +114,7 @@ int kshim_gpio_poke(kshim_gpio_reader read, kshim_gpio_writer write,
 void kshim_gpio_poke_record(const kshim_gpio_poke_t *probe);
 int kshim_gpio_poke_snapshot(kshim_gpio_poke_t *probe);
 void kshim_gpio_poke_report(const kshim_gpio_poke_t *probe);
-/* Publishes /chosen:kshim,gpio-poke-v<version> (25 cells). */
+/* Publishes /chosen:kshim,gpio-poke-v<version> (v1 25 cells, v2 appends 18). */
 int kshim_gpio_poke_export(void *fdt);
 
 #define KSHIM_GPIO_FLAG_ATTEMPTED       (1U << 0)
@@ -107,4 +133,14 @@ int kshim_gpio_poke_export(void *fdt);
 #define KSHIM_GPIO_FLAG_INT_LOW         (1U << 13)
 #define KSHIM_GPIO_FLAG_INT_HIGH        (1U << 14)
 
-#define KSHIM_GPIO_POKE_EXPORT_VERSION 1U
+#define KSHIM_GPIO_FLAG_INT_STAT_CHANGED  (1U << 15)
+#define KSHIM_GPIO_FLAG_INT_RAW_BEFORE    (1U << 16)
+#define KSHIM_GPIO_FLAG_INT_RAW_AFTER     (1U << 17)
+#define KSHIM_GPIO_FLAG_RST_STAT_CHANGED  (1U << 18)
+#define KSHIM_GPIO_FLAG_RST_RAW_BEFORE    (1U << 19)
+#define KSHIM_GPIO_FLAG_RST_RAW_AFTER     (1U << 20)
+#define KSHIM_GPIO_FLAG_INT_CFG_UNTOUCHED (1U << 21)
+#define KSHIM_GPIO_FLAG_RST_CFG_UNTOUCHED (1U << 22)
+#define KSHIM_GPIO_FLAG_BURST_EDGE        (1U << 23)
+
+#define KSHIM_GPIO_POKE_EXPORT_VERSION 2U

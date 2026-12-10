@@ -327,40 +327,63 @@ def decode_se_mode():
     return out
 
 
-# --- 层7: reset 脉冲与 int 观察（kshim,gpio-poke-v1）------------------
+# --- 层7/7b: reset 脉冲、int 观察、TLMM 中断锁存格（kshim,gpio-poke-v1/v2）----
 # kaanapali 的 PINGROUP()：CTL bit9 = 输出使能（oe_bit），IO bit1 = 输出锁存
 # （out_bit），IO bit0 = pad 实际电平（in_bit，板子写的，不是我们写的）。所以
 # "格子认了" 与 "线真的动了" 是两件事，这份解码必须分开报。
+# 层7b 追加（只读）：INTR_CFG(CTL+8) / INTR_STAT(CTL+0xC)，raw 位 = bit4、status
+# 位 = bit0。观测脚（gpio158）之外还读**对照脚**（gpio66 —— 那根线的边沿是我们
+# 自己打的、层7 已证 pad 跟着走），用来回答"未使能的 TLMM 到底锁不锁边沿"。
 GPIO_FLAGS = ["attempted", "refused", "oe_was_out", "oe_set", "latch_high",
               "latch_low", "latch_release", "pad_high", "pad_low", "pad_release",
               "latch_restored", "ctl_restored", "int_ctl_stable",
-              "int_low", "int_high"]
+              "int_low", "int_high", "int_stat_changed", "int_raw_before",
+              "int_raw_after", "rst_stat_changed", "rst_raw_before", "rst_raw_after",
+              "int_cfg_untouched", "rst_cfg_untouched", "burst_edge"]
 GPIO_FLAG_BITS = {n: (1 << i) for i, n in enumerate(GPIO_FLAGS)}
+GPIO_V1_CELLS, GPIO_V2_CELLS = 25, 43
 
 
 def decode_gpio_poke():
-    blob = read_property("kshim,gpio-poke-v1")
-    if blob is None:
-        return None
-    if len(blob) < 25 * 4:
-        return {"present": False, "reason": "%d bytes, expected 100" % len(blob)}
-    c = struct.unpack(">25I", blob[:100])
-    out = {"present": True, "version": c[0], "flags": c[1],
-           "flag_names": [n for i, n in enumerate(GPIO_FLAGS) if c[1] & (1 << i)],
-           "reset_pin": c[2],
-           "reset_ctl_addr": (c[3] << 32) | c[4],
-           "ctl_before": c[5], "ctl_driving": c[6], "ctl_restored": c[7],
-           "io_before": c[8],
-           "asked_high": c[9], "rb_high": c[10],
-           "asked_low": c[11], "rb_low": c[12],
-           "asked_release": c[13], "rb_release": c[14], "io_restored": c[15],
-           "int_pin": c[16], "int_ctl_addr": (c[17] << 32) | c[18],
-           "int_io_at_high": c[19], "int_io_at_low": c[20],
-           "int_io_at_release": c[21], "int_io_late": c[22],
-           "int_io_after_restore": c[23], "int_ctl_after": c[24]}
-    for name, bit in GPIO_FLAG_BITS.items():
-        out[name] = bool(c[1] & bit)
-    return out
+    for name, ncells in (("kshim,gpio-poke-v2", GPIO_V2_CELLS),
+                         ("kshim,gpio-poke-v1", GPIO_V1_CELLS)):
+        blob = read_property(name)
+        if blob is None:
+            continue
+        if len(blob) < ncells * 4:
+            return {"present": False, "reason": "%s is %d bytes, expected %d"
+                              % (name, len(blob), ncells * 4)}
+        c = struct.unpack(">%dI" % ncells, blob[:ncells * 4])
+        out = {"present": True, "record": name, "version": c[0], "flags": c[1],
+               "flag_names": [n for i, n in enumerate(GPIO_FLAGS) if c[1] & (1 << i)],
+               "reset_pin": c[2],
+               "reset_ctl_addr": (c[3] << 32) | c[4],
+               "ctl_before": c[5], "ctl_driving": c[6], "ctl_restored": c[7],
+               "io_before": c[8],
+               "asked_high": c[9], "rb_high": c[10],
+               "asked_low": c[11], "rb_low": c[12],
+               "asked_release": c[13], "rb_release": c[14], "io_restored": c[15],
+               "int_pin": c[16], "int_ctl_addr": (c[17] << 32) | c[18],
+               "int_io_at_high": c[19], "int_io_at_low": c[20],
+               "int_io_at_release": c[21], "int_io_late": c[22],
+               "int_io_after_restore": c[23], "int_ctl_after": c[24]}
+        for flag_name, bit in GPIO_FLAG_BITS.items():
+            out[flag_name] = bool(c[1] & bit)
+        if ncells == GPIO_V2_CELLS:
+            out.update({
+                "int_intr_cfg_addr": (c[25] << 32) | c[26],
+                "int_cfg_before": c[27], "int_cfg_after": c[28],
+                "int_intr_stat_addr": (c[29] << 32) | c[30],
+                "int_stat_before": c[31], "int_stat_at_release": c[32],
+                "int_stat_after_window": c[33], "int_stat_after_restore": c[34],
+                "rst_cfg_before": c[35], "rst_cfg_after": c[36],
+                "rst_stat_before": c[37], "rst_stat_after_window": c[38],
+                "burst_samples": c[39], "burst_low": c[40], "burst_high": c[41],
+                "burst_transitions": c[42], "is_v2": True})
+        else:
+            out["is_v2"] = False
+        return out
+    return None
 
 
 def mmio_diff(pre, post):
@@ -699,6 +722,42 @@ def main():
              % ("ok" if poke["ctl_restored"] else "★FAIL",
                 "ok" if poke["latch_restored"] else "★FAIL",
                 "unchanged" if poke["int_ctl_stable"] else "★CHANGED"))
+        if not poke["is_v2"]:
+            line("intr latch", "absent（这份 runtime 是层7 v1，没有 TLMM 中断格）")
+        else:
+            print("  burst on gpio%-3s: n=%u low=%u high=%u edges=%u"
+                  % (poke["int_pin"], poke["burst_samples"], poke["burst_low"],
+                     poke["burst_high"], poke["burst_transitions"]))
+            print("  gpio%-3s INTR_CFG %#010x: before=%08x after=%08x (%s)"
+                  % (poke["int_pin"], poke["int_intr_cfg_addr"], poke["int_cfg_before"],
+                     poke["int_cfg_after"],
+                     "没动过" if poke["int_cfg_untouched"] else "★动了"))
+            print("  gpio%-3s INTR_STAT %#010x: before=%08x at_release=%08x "
+                  "after_window=%08x after_restore=%08x  [raw %s→%s]"
+                  % (poke["int_pin"], poke["int_intr_stat_addr"], poke["int_stat_before"],
+                     poke["int_stat_at_release"], poke["int_stat_after_window"],
+                     poke["int_stat_after_restore"],
+                     "set" if poke["int_raw_before"] else "clear",
+                     "set" if poke["int_raw_after"] else "clear"))
+            print("  对照 gpio%-3s INTR_STAT %#010x: before=%08x after=%08x "
+                  "[raw %s→%s]（这根线的边沿是我们自己打的）"
+                  % (poke["reset_pin"], poke["reset_ctl_addr"] + 0xC,
+                     poke["rst_stat_before"], poke["rst_stat_after_window"],
+                     "set" if poke["rst_raw_before"] else "clear",
+                     "set" if poke["rst_raw_after"] else "clear"))
+            if poke["int_raw_after"] or poke["burst_transitions"]:
+                latch = ("★面板在复位之后用 int 回过话：raw 锁存%s、burst 边沿 %u 次 "
+                         "⇒ R4 可以靠**读 INTR_STAT** 抓边沿，不必一路轮询"
+                         % ("置位" if poke["int_raw_after"] else "没置",
+                            poke["burst_transitions"]))
+            elif poke["rst_stat_changed"] or poke["rst_raw_after"]:
+                latch = ("对照脚亮了（我们自己打的边沿被 TLMM 锁住了）而观测脚没亮 "
+                         "⇒ 未使能的 TLMM **能**锁边沿，所以 gpio%d 整段没动是真的没动 "
+                         "⇒ R4 按轮询排" % poke["int_pin"])
+            else:
+                latch = ("两个脚的 raw 都没亮 ⇒ 分不清「TLMM 未使能不锁存」与「面板真没动」"
+                         "⇒ 要么下一轮使能 INTR_CFG（写+还）再测，要么直接按轮询排")
+            line("intr latch", latch)
 
     if mmio_post is None:
         line("post re-read", "absent (this runtime predates 层6b)")
