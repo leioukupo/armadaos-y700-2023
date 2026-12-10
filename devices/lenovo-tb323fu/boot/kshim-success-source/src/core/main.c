@@ -12,6 +12,7 @@
 #include <boot_witness.h>
 #if defined(CONFIG_KSHIM_TOUCH_NVT_SPI) && CONFIG_KSHIM_TOUCH_NVT_SPI
 #include <tb323fu_gpio_poke.h>
+#include <tb323fu_se_bus.h>
 #include <tb323fu_se_clock.h>
 #include <tb323fu_se_mode.h>
 #include <tb323fu_se_mux.h>
@@ -1537,6 +1538,11 @@ int kshim_main(
                         /* Round 7: the reset pulse, and what the interrupt line
                          * did while it was happening. */
                         (void)kshim_gpio_poke_export(blob);
+#endif
+#if defined(CONFIG_KSHIM_TB323FU_SE_BUS_TRIAL) && CONFIG_KSHIM_TB323FU_SE_BUS_TRIAL
+                        /* Round 8: did the engine run a FIFO command, and did
+                         * every cell come back? */
+                        (void)kshim_se_bus_export(blob);
 #endif
 #endif
                         (void)kshim_nvt_mmio_export_post(blob);

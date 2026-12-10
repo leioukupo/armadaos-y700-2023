@@ -11,6 +11,7 @@
 #include <st_ftm5.h>
 #if CONFIG_KSHIM_TOUCH_NVT_SPI
 #include <tb323fu_gpio_poke.h>
+#include <tb323fu_se_bus.h>
 #include <tb323fu_se_clock.h>
 #include <tb323fu_se_mode.h>
 #include <tb323fu_se_mux.h>
@@ -488,6 +489,29 @@ static void nvt_delay_ms(void *context, uint32_t milliseconds)
 }
 #endif
 
+#if CONFIG_KSHIM_TB323FU_SE_BUS_TRIAL
+/* CrDK bounds every one of its waits with an absolute microsecond clock, so the
+ * seam has to carry one. The arch timer is what the rest of the launcher already
+ * trusts; the split form keeps the multiply from overflowing, and a dead cntfrq
+ * reports 0 rather than pretending time stands still (CrDK's poll-count guard is
+ * what bounds the loop in that case, so a stuck timer costs milliseconds, not the
+ * boot). */
+static uint64_t se_now_us(void *context)
+{
+    (void)context;
+    uint64_t freq = arm64_read_cntfrq();
+    if (!freq) return 0U;
+    uint64_t ticks = arm64_read_cntpct();
+    return (ticks / freq) * 1000000ULL + ((ticks % freq) * 1000000ULL) / freq;
+}
+
+static void se_delay_us(void *context, uint32_t microseconds)
+{
+    (void)context;
+    delay((uint64_t)microseconds);
+}
+#endif
+
 static uint32_t nvt_mmio_read(uint64_t address, void *context)
 {
     (void)context;
@@ -567,6 +591,19 @@ static void nvt_probe_report(const struct kshim_resources *r)
                                 &mmio, &poke) == 0) {
                 kshim_gpio_poke_record(&poke);
                 kshim_gpio_poke_report(&poke);
+            }
+#endif
+#if CONFIG_KSHIM_TB323FU_SE_BUS_TRIAL
+            /* Round 8: the engine itself, in loopback, so the pads and the panel
+             * are out of the experiment. It claims the clock, opens the FIFO
+             * interface, runs one four-byte SPI command through CrDK's FIFO
+             * driver, and hands back all 27 watched cells -- including the one
+             * CrDK writes without saving -- before the clock is released. */
+            kshim_se_bus_trial_t bus;
+            if (kshim_se_bus_trial(nvt_mmio_read, nvt_mmio_write, nvt_pause, se_now_us,
+                                   se_delay_us, NULL, &mmio, &board, &bus) == 0) {
+                kshim_se_bus_record(&bus);
+                kshim_se_bus_report(&bus);
             }
 #endif
             /* Then read the whole cell list again with the same reader, so the

@@ -303,6 +303,22 @@ menu "Touch input"
           in a short burst so a brief pulse cannot hide between two single
           samples. Publishes /chosen:kshim,gpio-poke-v2: v1's 25 cells keep
           their order, plus 18 for the latch cells and the burst summary.
+
+    config KSHIM_TB323FU_SE_BUS_TRIAL
+        bool "Novatek: run one FIFO SPI transfer through the panel's engine, in loopback"
+        depends on KSHIM_TB323FU_SE_MODE_PROBE
+        default n
+        help
+          Layer 8 (R2a): 层6f settled that the FIFO interface can be opened, but
+          nobody has yet made this engine run a command to completion. Do it with
+          SPI loopback so nothing on the board is involved -- no pin is muxed and
+          the reset line is not touched -- and hand back every cell: the 26 that
+          CrDK's own save/restore covers, plus FORCE_DEFAULT_REG, which it writes
+          without saving, plus the 0x2008 lock and the clock vote. A four-byte
+          asymmetric payload has to come back out of the RX FIFO unchanged.
+          Publishes /chosen:kshim,se-bus-v1 (the watch list with this boot's
+          values and the values after teardown).
+
 endmenu
 
 menu "Multicore"

@@ -386,6 +386,67 @@ def decode_gpio_poke():
     return None
 
 
+# --- 层8(R2a): SE 的 FIFO 通道 + 回环 + 逐格交还（kshim,se-bus-v1）-----------
+# 35 个头格 + 27 组（偏移/本 boot 值/交还后值）+ 6 组 scratch。CrDK 的结果码是
+# 负的 errno 形式，这里翻回名字，判决要看码而不是只看"有没有报错"。
+SE_BUS_FLAGS = ["attempted", "refused", "clock_claimed", "lock_was_closed",
+                "lock_opened", "if_disable_open", "lock_restored", "no_timer",
+                "init_ok", "xfer_ok", "echo_ok", "loopback_on", "loopback_back",
+                "force_restored", "all_match", "clock_restored"]
+SE_BUS_FLAG_BITS = {n: (1 << i) for i, n in enumerate(SE_BUS_FLAGS)}
+SE_BUS_RESULT = {0: "ok", -5: "IO", -11: "AGAIN", -16: "BUSY", -22: "INVALID",
+                 -95: "UNSUPPORTED", -110: "TIMEOUT", -121: "NACK"}
+SE_BUS_HEADER, SE_BUS_MATCH, SE_BUS_SCRATCH = 38, 27, 6
+SE_BUS_CELLS = SE_BUS_HEADER + SE_BUS_MATCH * 3 + SE_BUS_SCRATCH * 3
+
+
+def _s32(value):
+    return value - (1 << 32) if value & 0x80000000 else value
+
+
+def decode_se_bus():
+    blob = read_property("kshim,se-bus-v1")
+    if blob is None:
+        return None
+    if len(blob) < SE_BUS_CELLS * 4:
+        return {"present": False, "reason": "%d bytes, expected %d"
+                          % (len(blob), SE_BUS_CELLS * 4)}
+    c = struct.unpack(">%dI" % SE_BUS_CELLS, blob[:SE_BUS_CELLS * 4])
+    out = {"present": True, "version": c[0], "flags": c[1],
+           "flag_names": [n for i, n in enumerate(SE_BUS_FLAGS) if c[1] & (1 << i)],
+           "se_base": (c[2] << 32) | c[3], "se_size": (c[4] << 32) | c[5],
+           "init_result": SE_BUS_RESULT.get(_s32(c[6]), str(_s32(c[6]))),
+           "xfer_result": SE_BUS_RESULT.get(_s32(c[7]), str(_s32(c[7]))),
+           "match_count": c[8], "mismatch_count": c[9],
+           "mismatch_offset": c[10], "mismatch_expected": c[11],
+           "mismatch_found": c[12],
+           "if_dis_before": c[13], "if_dis_open": c[14], "if_dis_after": c[15],
+           "lock_before": c[16], "lock_cleared": c[17], "lock_after": c[18],
+           "lb_found": c[19], "lb_asked": c[20], "lb_set": c[21],
+           "lb_after": c[22], "force_before": c[23], "force_after": c[24],
+           "ser_clk_before": c[25], "ser_clk_after": c[26],
+           "tx_word": c[27], "rx_word": c[28], "irq_at_done": c[29],
+           "clock_polls_ack": c[30], "clock_polls_release": c[31],
+           "vote_before": c[32], "vote_asked": c[33], "halt_at_enable": c[34],
+           "halt_after_release": c[35], "rcg_before": c[36], "rcg_after": c[37]}
+    pairs = []
+    for i in range(SE_BUS_MATCH):
+        pairs.append((c[SE_BUS_HEADER + i],
+                      c[SE_BUS_HEADER + SE_BUS_MATCH + i],
+                      c[SE_BUS_HEADER + 2 * SE_BUS_MATCH + i]))
+    scratch = []
+    base = SE_BUS_HEADER + 3 * SE_BUS_MATCH
+    for i in range(SE_BUS_SCRATCH):
+        scratch.append((c[base + i], c[base + SE_BUS_SCRATCH + i],
+                        c[base + 2 * SE_BUS_SCRATCH + i]))
+    out["pairs"] = pairs
+    out["scratch"] = scratch
+    out["dirty_pairs"] = [(o, b, a) for o, b, a in pairs if a != b]
+    for name, bit in SE_BUS_FLAG_BITS.items():
+        out[name] = bool(c[1] & bit)
+    return out
+
+
 def mmio_diff(pre, post):
     """Which cells the write rounds left changed -- from two independent reads."""
     if not pre or not pre.get("present") or not post or not post.get("present"):
@@ -449,6 +510,8 @@ def main():
     result["se_mode"] = se_mode
     poke = decode_gpio_poke()
     result["gpio_poke"] = poke
+    bus = decode_se_bus()
+    result["se_bus"] = bus
     result["left_behind"] = mmio_diff(mmio, mmio_post)
     if args.json:
         print(json.dumps(result, indent=2, ensure_ascii=False))
@@ -758,6 +821,78 @@ def main():
                 latch = ("两个脚的 raw 都没亮 ⇒ 分不清「TLMM 未使能不锁存」与「面板真没动」"
                          "⇒ 要么下一轮使能 INTR_CFG（写+还）再测，要么直接按轮询排")
             line("intr latch", latch)
+
+    if bus is None:
+        line("se fifo loopback", "absent (this runtime predates 层8)")
+    elif not bus.get("present", True):
+        line("se fifo loopback", "malformed: %s" % bus["reason"])
+    else:
+        print("\nSerial engine run through the FIFO path, in loopback (层8/R2a): "
+              "flags=%s" % (",".join(bus["flag_names"]) or "none"))
+        print("  SE window %#x + %#x" % (bus["se_base"], bus["se_size"]))
+        print("  锁 SE+0x2008: %08x -> %08x -> %08x (%s)"
+              % (bus["lock_before"], bus["lock_cleared"], bus["lock_after"],
+                 "已还" if bus["lock_restored"] else "★没还"))
+        print("  状态 SE+0x64: %08x -> %08x -> %08x (跟着开=%s)"
+              % (bus["if_dis_before"], bus["if_dis_open"], bus["if_dis_after"],
+                 "是" if bus["if_disable_open"] else "否"))
+        print("  回环 SE+0x22c: found=%08x 要求=%08x 读到=%08x 交还=%08x (%s)"
+              % (bus["lb_found"], bus["lb_asked"], bus["lb_set"],
+                 bus["lb_after"],
+                 "已回到找到的值" if bus["loopback_back"] else "★没回到找到的值"))
+        print("  init=%s xfer=%s   tx=%08x rx=%08x echo=%s   M_IRQ(交还后)=%08x"
+              % (bus["init_result"], bus["xfer_result"], bus["tx_word"],
+                 bus["rx_word"], bus["echo_ok"], bus["irq_at_done"]))
+        print("  SER_M_CLK(0x48) %08x -> %08x ; FORCE_DEFAULT(0x20) %08x -> %08x (%s)"
+              % (bus["ser_clk_before"], bus["ser_clk_after"], bus["force_before"],
+                 bus["force_after"], "已还" if bus["force_restored"] else "★没还"))
+        print("  时钟: polls ack=%s release=%s ; vote %08x -> %08x (还=%s)"
+              " ; halt %08x -> %08x ; rcg %08x -> %08x"
+              % (bus["clock_polls_ack"], bus["clock_polls_release"],
+                 bus["vote_before"], bus["vote_asked"],
+                 "已还" if bus["clock_restored"] else "★没还",
+                 bus["halt_at_enable"], bus["halt_after_release"],
+                 bus["rcg_before"], bus["rcg_after"]))
+        print("  交还核对: 查 %d 格，%d 格与写前不同"
+              % (bus["match_count"], bus["mismatch_count"]))
+        for offset, before, after in bus["dirty_pairs"]:
+            print("      ★SE+%#05x: 本 boot %08x → 交还后 %08x" % (offset, before, after))
+        if bus["mismatch_count"] and not bus["dirty_pairs"]:
+            print("      ★SE+%#05x: 期望 %08x → 读到 %08x（记录里的第一处）"
+                  % (bus["mismatch_offset"], bus["mismatch_expected"],
+                     bus["mismatch_found"]))
+        print("  scratch（命令留下的正常残渣，不参与判定）: %s"
+              % ", ".join("SE+%#05x %08x→%08x" % t for t in bus["scratch"]))
+
+        if not bus["attempted"]:
+            verdict = ("没动手（先决条件没过：%s）"
+                       % (",".join(bus["flag_names"]) or "无本 boot 读数/窗口不符"))
+        elif not bus["clock_claimed"]:
+            verdict = ("时钟不是我们投的（这台引擎已被别人点亮或投票位已置）⇒ SE 里一格都没写")
+        elif not bus["if_disable_open"]:
+            verdict = ("0x2008 写开了但只读 +0x64 不认 ⇒ 按纪律不进引擎（CrGeniInit 会拒绝）"
+                       "；格子仍然交还了" if bus["lock_restored"] else
+                       "0x2008 写开了但只读 +0x64 不认 ⇒ 按纪律不进引擎")
+        elif bus["no_timer"]:
+            verdict = "没有可用的 now_us ⇒ 不给 CrDK 计时 ⇒ 不发传输（否则会盲自旋）"
+        elif bus["init_result"] != "ok":
+            hint = {"UNSUPPORTED": "CrGeniInit 的门槛没过（协议号/接口开关/FIFO 深度任一不对）",
+                    "BUSY": "命令引擎当时是活的 ⇒ 别人在用",
+                    "INVALID": "配置本身不合法"}.get(bus["init_result"], "")
+            verdict = "CrGeniInit 拒绝：%s %s" % (bus["init_result"], hint)
+        elif bus["xfer_result"] != "ok":
+            verdict = ("命令发出去了但没走完：%s ⇒ 看上面 scratch 的 M_IRQ_STATUS/M_CMD0 "
+                       "判断是卡在哪一步" % bus["xfer_result"])
+        elif not bus["echo_ok"]:
+            verdict = ("★命令走完了（xfer=ok）但回环字节没回来 ⇒ 回环位/打包可疑；"
+                       "**引擎能应答 FIFO 命令**这一条已经成立")
+        else:
+            verdict = ("★这台引擎能被 FIFO 驱动走完一条 SPI 命令，4 字节原样回来 ⇒ "
+                       "R2b 可以发真命令（NOP/FWINFO）")
+        line("verdict", verdict)
+        line("handback", "★有格子没还回去" if bus["dirty_pairs"] else
+                        "%d 格全部与写前相同（含 CrDK 不保存的 FORCE_DEFAULT）"
+                        % bus["match_count"])
 
     if mmio_post is None:
         line("post re-read", "absent (this runtime predates 层6b)")

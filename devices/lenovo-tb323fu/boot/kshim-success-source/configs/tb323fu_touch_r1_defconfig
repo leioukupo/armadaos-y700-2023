@@ -39,6 +39,10 @@ CONFIG_KSHIM_TB323FU_SE_MODE_PROBE=y
 # 问「未使能中断时 TLMM 锁不锁边沿」；gpio66 是对照（那条边沿是我们自己打的），
 # 再加 16 次 x 2ms 的 int 突发采样，别让短脉冲藏在两个采样点中间。
 CONFIG_KSHIM_TB323FU_GPIO_POKE=y
+# 层8（R2a）：让这台引擎真的走完一条 FIFO 命令——用 SPI 回环，不碰任何脚、不碰面板。
+# CrGeniInit → 4 字节 TX+RX → Quiesce → 27 格逐格对回（含 CrDK 不保存的 FORCE_DEFAULT_REG）
+# → 还 0x2008 → 放时钟。回不来就 publish 结果码，不猜。
+CONFIG_KSHIM_TB323FU_SE_BUS_TRIAL=y
 # CONFIG_KSHIM_SMP is not set
 # CONFIG_KSHIM_UEFI_TEST_MENU is not set
 # CONFIG_ENABLE_BANNER is not set
