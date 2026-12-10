@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""Decode the launcher's round-one Novatek report from the live device tree.
+"""Decode the launcher's Novatek report from the live device tree.
 
 Why this exists: on TB323FU the kShimC launcher has no readable console
 (printf goes to a PL011 UART that is not brought out, pstore is empty, and its
 reserved regions are no-map while CONFIG_STRICT_DEVMEM=y blocks /dev/mem). The
 one channel that is provably readable from the payload OS is
 /proc/device-tree/chosen/, which the launcher already uses for kshim,boot-timing-ms
-and friends. R1a-obs publishes the Novatek facts there as kshim,nvt-dt-v1.
+and friends. R1a-obs publishes the Novatek facts there as kshim,nvt-dt-v<version>.
 
 The record layout is frozen in src/include/touch_nvt.h (KSHIM_NVT_DT_*). Keep
-this table in sync with that enum; appending fields is fine, reordering is not.
+these tables in sync with that enum: appending fields is fine, reordering is not.
+A v2 record is a v1 record with the R1a-fix fields appended, so an old launcher
+and a new decoder (or the reverse) still share the leading cells.
 """
 
 import argparse
@@ -20,24 +22,36 @@ import sys
 
 CHOSEN = "/proc/device-tree/chosen"
 
-FIELDS = [
-    "version", "status",
-    "se_base", "se_size",          # GENI serial engine window
-    "gcc_base", "gcc_size",        # recorded only; R1 never writes GCC
-    "chip_select", "max_hz", "pen_support",
-    "int_pin", "int_addr",
-    "reset_pin", "reset_addr",
-    "pin_count", "pin0", "pin1", "pin2", "pin3",
-    "clock_count", "clock0", "clock1", "clock2", "clock3",
+# name, width in cells (8 == a 64-bit value published as HI cell then LO cell)
+BASE_FIELDS = [
+    ("version", 4), ("status", 4),
+    ("se_base", 8), ("se_size", 8),      # GENI serial engine window
+    ("gcc_base", 8), ("gcc_size", 8),    # recorded only; R1 never writes GCC
+    ("chip_select", 4), ("max_hz", 4), ("pen_support", 4),
+    ("int_pin", 4), ("int_addr", 8),
+    ("reset_pin", 4), ("reset_addr", 8),
+    ("pin_count", 4), ("pin0", 4), ("pin1", 4), ("pin2", 4), ("pin3", 4),
+    ("clock_count", 4), ("clock0", 4), ("clock1", 4), ("clock2", 4), ("clock3", 4),
 ]
-WIDTHS = [4, 4, 8, 8, 8, 8, 4, 4, 4, 4, 8, 4, 8, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+# appended by R1a-fix, same order as the enum
+V2_FIELDS = [
+    ("int_flags", 4), ("reset_flags", 4),
+    ("hz_bus", 4), ("hz_child", 4),      # where spi-max-frequency really lives
+    ("tlmm_base", 8), ("tlmm_gpio_count", 4),
+    ("ic_x_cfg_size", 4), ("ic_y_cfg_size", 4),
+    ("x_channels", 4), ("y_channels", 4),
+]
+RECORDS = [
+    ("kshim,nvt-dt-v2", BASE_FIELDS + V2_FIELDS),
+    ("kshim,nvt-dt-v1", BASE_FIELDS),
+]
 NO_PIN = 0xFFFFFFFF
 
 # errno values the launcher may publish as u32 two's complement
 ERRNO_NAMES = {
     0: "ok",
     (1 << 32) - 19: "ENODEV (no novatek,NVT-ts-spi node)",
-    (1 << 32) - 2: "ENODATA (this build never probed: R1a-obs absent)",
+    (1 << 32) - 2: "ENODATA (this build never probed: the round is absent)",
     (1 << 32) - 22: "EINVAL",
     (1 << 32) - 17: "EEXIST (ambiguous: more than one controller node)",
 }
@@ -52,36 +66,23 @@ def read_property(name):
         return None
 
 
-def decode():
-    blob = read_property("kshim,nvt-dt-v1")
-    if blob is None:
-        return {"present": False, "reason": "no kshim,nvt-dt-v1 in /chosen "
-                "(the running launcher predates R1a-obs, or this boot did not "
-                "go through the Linux handoff)"}
-    if len(blob) < 4 * 23:
-        return {"present": False, "reason": "record too short: %d bytes" % len(blob)}
-    cells = struct.unpack(">%dI" % (len(blob) // 4), blob)
-    out, index = {"present": True}, 0
-    for name, width in zip(FIELDS, WIDTHS):
+def cells_to_record(cells, layout):
+    out, index = {}, 0
+    for name, width in layout:
         if index + width // 4 > len(cells):
             break
         if width == 8:
-            value = (cells[index] << 32) | cells[index + 1]
+            out[name] = (cells[index] << 32) | cells[index + 1]
             index += 2
         else:
-            value = cells[index]
+            out[name] = cells[index]
             index += 1
-        out[name] = value
-    status = out.get("status")
-    out["status_name"] = ERRNO_NAMES.get(status, "errno-as-u32 %u" % status if status else "ok")
-    for key in ("int_pin", "reset_pin"):
-        if out.get(key) == NO_PIN:
-            out[key + "_note"] = "the tree does not name this line"
-    pins = [out.get("pin%d" % i) for i in range(4)]
-    out["pins"] = [p for p in pins[: out.get("pin_count", 0)]]
-    clocks = [out.get("clock%d" % i) for i in range(4)]
-    out["clock_ids"] = clocks[: out.get("clock_count", 0)]
-    for name in sorted(os.listdir(CHOSEN)) if os.path.isdir(CHOSEN) else []:
+    return out
+
+
+def strings(out):
+    names = sorted(os.listdir(CHOSEN)) if os.path.isdir(CHOSEN) else []
+    for name in names:
         if name.startswith("kshim,nvt-dt-clock-"):
             raw = read_property(name)
             if raw:
@@ -91,7 +92,42 @@ def decode():
             raw = read_property(name)
             if raw:
                 out["bus_compatible"] = raw.split(b"\0")[0].decode("utf-8", "replace")
-    return out
+
+
+def decode():
+    for record_name, layout in RECORDS:
+        blob = read_property(record_name)
+        if blob is None:
+            continue
+        # a field width is in bytes (8 == two cells, HI first)
+        required = sum(width for _, width in layout)
+        if len(blob) < required:
+            return {"present": False,
+                    "reason": "%s is %d bytes, expected %d" %
+                              (record_name, len(blob), required)}
+        cells = struct.unpack(">%dI" % (len(blob) // 4), blob)
+        out = cells_to_record(cells, layout)
+        out["present"] = True
+        out["record"] = record_name
+        status = out.get("status")
+        out["status_name"] = ERRNO_NAMES.get(status, "errno-as-u32 %u" % status if status else "ok")
+        for key in ("int_pin", "reset_pin"):
+            if out.get(key) == NO_PIN:
+                out[key + "_note"] = "the tree does not name this line"
+        pins = [out.get("pin%d" % i) for i in range(4)]
+        out["pins"] = [p for p in pins[: out.get("pin_count", 0)]]
+        clocks = [out.get("clock%d" % i) for i in range(4)]
+        out["clock_ids"] = clocks[: out.get("clock_count", 0)]
+        strings(out)
+        return out
+    return {"present": False,
+            "reason": "no kshim,nvt-dt-v* in /chosen (the running launcher "
+                      "predates the probe, or this boot did not go through the "
+                      "Linux handoff)"}
+
+
+def line(label, value):
+    print("  %-18s : %s" % (label, value))
 
 
 def main():
@@ -105,20 +141,36 @@ def main():
     if not result["present"]:
         print("nvt probe: absent -- %s" % result["reason"])
         return 1
-    print("Novatek controller as the firmware device tree describes it (launcher R1a-obs):")
-    print("  record version   : %d" % result["version"])
-    print("  parse status     : %s" % result["status_name"])
-    print("  serial engine    : %#x + %#x" % (result["se_base"], result["se_size"]))
-    print("  bus compatible   : %s" % result.get("bus_compatible", "?"))
-    print("  chip select      : %u    spi-max-frequency: %u Hz" % (result["chip_select"], result["max_hz"]))
-    print("  pen support      : %s" % bool(result["pen_support"]))
-    print("  interrupt line   : gpio %s @ %#x" % (
-        "none" if result["int_pin"] == NO_PIN else result["int_pin"], result["int_addr"]))
-    print("  reset line       : gpio %s @ %#x" % (
-        "none" if result["reset_pin"] == NO_PIN else result["reset_pin"], result["reset_addr"]))
-    print("  pinctrl pins     : %s" % (result["pins"] or "none"))
-    print("  GCC window       : %#x + %#x (recorded, never written)" % (result["gcc_base"], result["gcc_size"]))
-    print("  clock ids        : %s" % result["clock_ids"])
+    print("Novatek controller as the firmware device tree describes it (%s):"
+          % result["record"])
+    line("record version", result["version"])
+    line("parse status", result["status_name"])
+    line("serial engine", "%#x + %#x" % (result["se_base"], result["se_size"]))
+    line("bus compatible", result.get("bus_compatible", "?"))
+    line("chip select", result["chip_select"])
+    if "hz_bus" in result:
+        line("spi speed", "%u Hz (bus cell %u, child cell %u)"
+             % (result["max_hz"], result["hz_bus"], result["hz_child"]))
+    else:
+        line("spi speed", "%u Hz" % result["max_hz"])
+    line("pen support", bool(result["pen_support"]))
+    for label, pin, addr, flags in (
+            ("interrupt line", result["int_pin"], result["int_addr"], result.get("int_flags")),
+            ("reset line", result["reset_pin"], result["reset_addr"], result.get("reset_flags"))):
+        text = "gpio %s @ %#x" % ("none" if pin == NO_PIN else pin, addr)
+        if flags is not None and pin != NO_PIN:
+            text += "  flags %#x" % flags
+        line(label, text)
+    if "tlmm_base" in result:
+        line("TLMM base", "%#x (%u pins) -- the firmware tree's base, not the "
+                          "Linux one" % (result["tlmm_base"], result["tlmm_gpio_count"]))
+    line("pinctrl pins", result["pins"] or "none")
+    if "x_channels" in result:
+        line("panel channels", "X=%u Y=%u (IC cfg %u x %u)"
+             % (result["x_channels"], result["y_channels"],
+                result["ic_x_cfg_size"], result["ic_y_cfg_size"]))
+    line("GCC window", "%#x + %#x (recorded, never written)" % (result["gcc_base"], result["gcc_size"]))
+    line("clock ids", result["clock_ids"])
     for index, label in sorted((result.get("clock_labels") or {}).items()):
         print("    clock %s -> %s" % (index, label))
     return 0

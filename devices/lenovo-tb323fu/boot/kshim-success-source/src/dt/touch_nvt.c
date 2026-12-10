@@ -45,9 +45,64 @@ int kshim_nvt_gpio_address(uintptr_t base, uint32_t pin, uint32_t gpio_count, ui
     return 0;
 }
 
-/* Walks the consumer's pinctrl-0 states and records every "gpioN" pin, keeping
- * the state node name it came from. TB323FU names its reset line only through
- * a pinctrl state, so this is how the reset pin becomes known at all. */
+static bool parse_pin_name(const char *name, int available, uint32_t *number)
+{
+    if (available <= 0 || strncmp(name, "gpio", 4) != 0 || !name[4]) return false;
+    uint32_t value = 0;
+    bool digits = false;
+    for (const char *p = name + 4; p < name + available && *p; ++p) {
+        if (*p < '0' || *p > '9' || value > 1000U) return false;
+        value = value * 10U + (uint32_t)(*p - '0');
+        digits = true;
+    }
+    if (!digits) return false;
+    *number = value;
+    return true;
+}
+
+static void remember_pin(struct kshim_nvt_board *board, uint32_t number, const char *state_name)
+{
+    for (unsigned i = 0; i < board->pin_count; ++i)
+        if (board->pin[i] == number) return;
+    if (board->pin_count >= KSHIM_NVT_PIN_SLOTS) return;
+    unsigned slot = board->pin_count++;
+    board->pin[slot] = number;
+    if (state_name)
+        copy_first_string(state_name, (int)strlen(state_name),
+                          board->pin_state[slot], sizeof(board->pin_state[slot]));
+}
+
+/* Walks one pinctrl state's own subtree and records every "gpioN" it names,
+ * deduplicated, keeping the state node name. TB323FU names its reset line only
+ * through a pinctrl state, so this is how that pin becomes known at all; the
+ * vendor tree splits one state into mux{} + config{} children that name the
+ * same pin twice, which is why round one saw the pin twice instead of seeing
+ * two pins. The walk stops at the subtree on purpose: fdt_next_node() would
+ * also sweep the states that follow it inside the pin controller and charge
+ * their pins to the state the panel referenced. */
+static void read_pinctrl_node(struct kshim_nvt_board *board, const void *fdt, int node,
+                              const char *state_name, int depth)
+{
+    if (node < 0 || !dt_available(fdt, node)) return;
+    int bytes;
+    const char *pins = fdt_getprop(fdt, node, "pins", &bytes);
+    if (pins) {
+        /* "pins" is a NUL-separated list, e.g. "gpio11\0gpio12". */
+        for (int off = 0; off < bytes;) {
+            int length = 0;
+            while (off + length < bytes && pins[off + length]) ++length;
+            uint32_t number;
+            if (length > 0 && parse_pin_name(pins + off, length, &number))
+                remember_pin(board, number, state_name);
+            off += length + 1;
+        }
+    }
+    if (depth >= 3) return;
+    for (int child = fdt_first_subnode(fdt, node); child >= 0;
+         child = fdt_next_subnode(fdt, child))
+        read_pinctrl_node(board, fdt, child, state_name, depth + 1);
+}
+
 static void read_pinctrl(const void *fdt, int consumer, struct kshim_nvt_board *board)
 {
     int length;
@@ -56,31 +111,25 @@ static void read_pinctrl(const void *fdt, int consumer, struct kshim_nvt_board *
     for (int i = 0; i < length / 4; ++i) {
         int state = dt_phandle(fdt, fdt32_to_cpu(states[i]));
         if (state < 0) continue;
-        const char *state_name = fdt_get_name(fdt, state, NULL);
-        int depth = 0;
-        for (int node = state; node >= 0 && depth >= 0; node = fdt_next_node(fdt, node, &depth)) {
-            if (!dt_available(fdt, node)) continue;
-            int bytes;
-            const char *pins = fdt_getprop(fdt, node, "pins", &bytes);
-            if (!pins || bytes <= 0 || pins[bytes - 1]) continue;
-            for (int off = 0; off < bytes && board->pin_count < 4; off += (int)strlen(pins + off) + 1) {
-                const char *pin = pins + off;
-                if (strncmp(pin, "gpio", 4) || !pin[4]) continue;
-                uint32_t number = 0;
-                bool digits = false;
-                for (const char *p = pin + 4; *p; ++p) {
-                    if (*p < '0' || *p > '9' || number > 1000U) { number = 0U; digits = false; break; }
-                    number = number * 10U + (uint32_t)(*p - '0');
-                    digits = true;
-                }
-                if (!digits) continue;
-                unsigned slot = board->pin_count++;
-                board->pin[slot] = number;
-                if (state_name)
-                    copy_first_string(state_name, (int)strlen(state_name),
-                                      board->pin_state[slot], sizeof(board->pin_state[slot]));
-            }
-        }
+        read_pinctrl_node(board, fdt, state, fdt_get_name(fdt, state, NULL), 0);
+    }
+}
+
+/* The multi-point criteria child carries the panel geometry the event decoder
+ * eventually needs. It is named after the controller criteria (this board says
+ * novatek-mp-criteria-609F), so match the compatible prefix, not the name. */
+static void read_panel_criteria(const void *fdt, int node, struct kshim_nvt_board *board)
+{
+    static const char prefix[] = "novatek-mp-criteria";
+    for (int child = fdt_first_subnode(fdt, node); child >= 0;
+         child = fdt_next_subnode(fdt, child)) {
+        const char *compatible = fdt_getprop(fdt, child, "compatible", NULL);
+        if (!compatible || strncmp(compatible, prefix, sizeof(prefix) - 1) != 0) continue;
+        dt_u32(fdt, child, "IC_X_CFG_SIZE", &board->ic_x_cfg_size);
+        dt_u32(fdt, child, "IC_Y_CFG_SIZE", &board->ic_y_cfg_size);
+        dt_u32(fdt, child, "X_Channel", &board->x_channels);
+        dt_u32(fdt, child, "Y_Channel", &board->y_channels);
+        return;
     }
 }
 
@@ -115,19 +164,41 @@ static void read_clocks(const void *fdt, int bus, struct kshim_nvt_board *board)
     }
 }
 
-static uint32_t resolved_gpio(const void *fdt, int node, const char *property, uintptr_t *address)
+/* Vendor trees name the panel lines with the singular, prefixed spelling
+ * (novatek,irq-gpio / novatek,reset-gpio); the upstream driver uses the plural
+ * binding names. Round one looked only for the plural interrupt name, so it
+ * reported int=none on a board where the pin has been there all along. Try the
+ * vendor spelling first, then the binding names, and keep the specifier flags
+ * because R2 has to drive the line at the right polarity. */
+static const char *const NvtInterruptNames[] = {
+    "novatek,irq-gpio", "irq-gpios", "interrupt-gpios",
+};
+static const char *const NvtResetNames[] = {
+    "novatek,reset-gpio", "reset-gpios",
+};
+
+static uint32_t resolved_gpio(const void *fdt, int node, const char *const *names,
+                              size_t name_count, struct kshim_nvt_board *board,
+                              uintptr_t *address, uint32_t *flags)
 {
-    struct dt_spec spec;
-    if (dt_specifier(fdt, node, property, "#gpio-cells", 0, &spec) || spec.count < 1 || spec.node < 0)
-        return KSHIM_NVT_NO_PIN;
-    struct dt_range range;
-    if (dt_reg(fdt, spec.node, 0, &range)) return KSHIM_NVT_NO_PIN;
-    uintptr_t at = 0;
-    if (kshim_nvt_gpio_address((uintptr_t)range.base, spec.args[0],
-                               kshim_nvt_tlmm_gpio_count(fdt, spec.node), &at))
-        return KSHIM_NVT_NO_PIN;
-    if (address) *address = at;
-    return spec.args[0];
+    for (size_t i = 0; i < name_count; ++i) {
+        struct dt_spec spec;
+        if (dt_specifier(fdt, node, names[i], "#gpio-cells", 0, &spec)) continue;
+        if (spec.count < 1 || spec.node < 0) continue;
+        struct dt_range range;
+        if (dt_reg(fdt, spec.node, 0, &range)) continue;
+        uint32_t gpio_count = kshim_nvt_tlmm_gpio_count(fdt, spec.node);
+        uintptr_t at = 0;
+        if (kshim_nvt_gpio_address((uintptr_t)range.base, spec.args[0], gpio_count, &at)) continue;
+        if (address) *address = at;
+        if (flags) *flags = spec.count > 1 ? spec.args[1] : 0U;
+        /* The base the firmware tree carries is what R1b must use; the Linux
+         * DT for the same SoC publishes a different one. */
+        board->tlmm_base = range.base;
+        board->tlmm_gpio_count = gpio_count;
+        return spec.args[0];
+    }
+    return KSHIM_NVT_NO_PIN;
 }
 
 int kshim_dt_touch_nvt(const void *fdt, struct kshim_nvt_board *board)
@@ -164,17 +235,24 @@ int kshim_dt_touch_nvt(const void *fdt, struct kshim_nvt_board *board)
     uint64_t chip_select = 0, unused = 0;
     if (dt_raw_reg(fdt, node, 0, &chip_select, &unused)) return -EINVAL;
     board->chip_select = (uint32_t)chip_select;
-    dt_u32(fdt, node, "spi-max-frequency", &board->max_hz);
+    /* The vendor tree declares the speed once, on the controller node: that is
+     * the cell the stock spi-msm-geni driver reads and the one the Android
+     * 4.8 MHz trial rewrites in place. The SPI binding allows a child to
+     * override it, so read both and let the decoder see which one won. */
+    dt_u32(fdt, node, "spi-max-frequency", &board->max_hz_child);
+    dt_u32(fdt, board->bus_node, "spi-max-frequency", &board->max_hz_bus);
+    board->max_hz = board->max_hz_child ? board->max_hz_child : board->max_hz_bus;
     (void)dt_bool(fdt, node, "novatek,pen-support", &board->pen_support);
 
-    board->int_pin = resolved_gpio(fdt, node, "irq-gpios", &board->int_addr);
-    if (board->int_pin == KSHIM_NVT_NO_PIN)
-        board->int_pin = resolved_gpio(fdt, node, "interrupt-gpios", &board->int_addr);
-    board->reset_pin = resolved_gpio(fdt, node, "novatek,reset-gpio", &board->reset_addr);
-    if (board->reset_pin == KSHIM_NVT_NO_PIN)
-        board->reset_pin = resolved_gpio(fdt, node, "reset-gpios", &board->reset_addr);
+    board->int_pin = resolved_gpio(fdt, node, NvtInterruptNames,
+                                   sizeof(NvtInterruptNames) / sizeof(NvtInterruptNames[0]),
+                                   board, &board->int_addr, &board->int_flags);
+    board->reset_pin = resolved_gpio(fdt, node, NvtResetNames,
+                                     sizeof(NvtResetNames) / sizeof(NvtResetNames[0]),
+                                     board, &board->reset_addr, &board->reset_flags);
 
     read_pinctrl(fdt, node, board);
+    read_panel_criteria(fdt, node, board);
     read_clocks(fdt, board->bus_node, board);
     return 0;
 }
@@ -183,14 +261,24 @@ void kshim_nvt_report(const struct kshim_nvt_board *board)
 {
     printf("nvt dt se=%llx+%llx cs=%u\n", (unsigned long long)board->se_base,
         (unsigned long long)board->se_size, board->chip_select);
-    printf("nvt dt hz=%u pen=%d bus=%s\n", board->max_hz, (int)board->pen_support,
-        board->bus_compatible);
+    printf("nvt dt bus=%s\n", board->bus_compatible);
+    printf("nvt dt hz=%u bus=%u child=%u\n", board->max_hz, board->max_hz_bus,
+        board->max_hz_child);
+    printf("nvt dt pen=%d\n", (int)board->pen_support);
     /* 0xFFFFFFFF means "the tree does not name this line"; printing it as a
      * number invites reading it as a pin number. */
     if (board->int_pin == KSHIM_NVT_NO_PIN) printf("nvt dt int=none\n");
-    else printf("nvt dt int=%u addr=%lx\n", board->int_pin, (unsigned long)board->int_addr);
+    else printf("nvt dt int=%u addr=%lx flags=%x\n", board->int_pin,
+        (unsigned long)board->int_addr, board->int_flags);
     if (board->reset_pin == KSHIM_NVT_NO_PIN) printf("nvt dt rst=none\n");
-    else printf("nvt dt rst=%u addr=%lx\n", board->reset_pin, (unsigned long)board->reset_addr);
+    else printf("nvt dt rst=%u addr=%lx flags=%x\n", board->reset_pin,
+        (unsigned long)board->reset_addr, board->reset_flags);
+    /* Recorded, not assumed: an address computed from the wrong TLMM base is the
+     * cheapest way to hang a board in R2. */
+    printf("nvt dt tlmm=%llx pins=%u\n", (unsigned long long)board->tlmm_base,
+        board->tlmm_gpio_count);
+    printf("nvt dt panel x=%u y=%u icx=%u icy=%u\n", board->x_channels, board->y_channels,
+        board->ic_x_cfg_size, board->ic_y_cfg_size);
     for (unsigned i = 0; i < board->pin_count; ++i)
         printf("nvt dt pin%u=%u:%s\n", i, board->pin[i], board->pin_state[i]);
     printf("nvt dt clocks=%u\n", board->clock_count);
@@ -235,7 +323,7 @@ int kshim_nvt_export(void *fdt)
 
     const struct kshim_nvt_board *b = &NvtSnapshot;
     int status = NvtSnapshotStatus;
-    record[KSHIM_NVT_DT_VERSION] = cpu_to_fdt32(1U);
+    record[KSHIM_NVT_DT_VERSION] = cpu_to_fdt32(KSHIM_NVT_DT_EXPORT_VERSION);
     record[KSHIM_NVT_DT_STATUS] = cpu_to_fdt32((uint32_t)(int32_t)status);
     if (status != -ENODATA) {
         record[KSHIM_NVT_DT_SE_BASE_HI] = cpu_to_fdt32(hi32(b->se_base));
@@ -261,9 +349,22 @@ int kshim_nvt_export(void *fdt)
         record[KSHIM_NVT_DT_CLOCK_COUNT] = cpu_to_fdt32((uint32_t)b->clock_count);
         for (unsigned i = 0; i < 4 && i < b->clock_count; ++i)
             record[KSHIM_NVT_DT_CLOCK0 + i] = cpu_to_fdt32(b->clock_id[i]);
+        record[KSHIM_NVT_DT_INT_FLAGS] = cpu_to_fdt32(b->int_flags);
+        record[KSHIM_NVT_DT_RESET_FLAGS] = cpu_to_fdt32(b->reset_flags);
+        record[KSHIM_NVT_DT_HZ_BUS] = cpu_to_fdt32(b->max_hz_bus);
+        record[KSHIM_NVT_DT_HZ_CHILD] = cpu_to_fdt32(b->max_hz_child);
+        record[KSHIM_NVT_DT_TLMM_BASE_HI] = cpu_to_fdt32(hi32(b->tlmm_base));
+        record[KSHIM_NVT_DT_TLMM_BASE_LO] = cpu_to_fdt32(lo32(b->tlmm_base));
+        record[KSHIM_NVT_DT_TLMM_GPIO_COUNT] = cpu_to_fdt32(b->tlmm_gpio_count);
+        record[KSHIM_NVT_DT_IC_X_CFG_SIZE] = cpu_to_fdt32(b->ic_x_cfg_size);
+        record[KSHIM_NVT_DT_IC_Y_CFG_SIZE] = cpu_to_fdt32(b->ic_y_cfg_size);
+        record[KSHIM_NVT_DT_X_CHANNELS] = cpu_to_fdt32(b->x_channels);
+        record[KSHIM_NVT_DT_Y_CHANNELS] = cpu_to_fdt32(b->y_channels);
     }
 
-    int rc = fdt_setprop(fdt, chosen, "kshim,nvt-dt-v1", record, sizeof(record));
+    char record_name[24];
+    snprintf(record_name, sizeof(record_name), "kshim,nvt-dt-v%u", KSHIM_NVT_DT_EXPORT_VERSION);
+    int rc = fdt_setprop(fdt, chosen, record_name, record, sizeof(record));
     if (rc) return rc;
 
     /* Strings and the clock names go as separate properties: the record stays a

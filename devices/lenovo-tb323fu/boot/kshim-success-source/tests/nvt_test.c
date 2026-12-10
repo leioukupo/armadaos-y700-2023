@@ -150,12 +150,14 @@ static int build_baldur_shaped_tree(void *fdt)
     /* dt_reg() refuses to invent an identity map: a simple-bus needs ranges. */
     if (fdt_setprop_empty(fdt, soc, "ranges")) return 40;
 
-    int tlmm = fdt_add_subnode(fdt, soc, "pinctrl@f100000");
+    /* The firmware tree puts TLMM at 0xf000000; the Linux DT for the same SoC
+     * says 0xf100000. R1b has to use the former, so the tree under test uses it. */
+    int tlmm = fdt_add_subnode(fdt, soc, "pinctrl@f000000");
     if (tlmm < 0) return 5;
     /* compatible is a packed NUL-separated string list, not an array of char *. */
     static const char tlmm_compatible[] = "qcom,kaanapali-pinctrl\0qcom,kaanapali-tlmm\0";
     if (fdt_setprop(fdt, tlmm, "compatible", tlmm_compatible, sizeof(tlmm_compatible))) return 6;
-    uint32_t reg[4] = {0, 0xF100000U, 0, 0x10000U};
+    uint32_t reg[4] = {0, 0xF000000U, 0, 0x10000U};
     /* One scratch buffer; every setprop below must pass its own element count,
      * not sizeof(blob), or trailing cells leak into the property. */
     fdt32_t blob[4];
@@ -165,21 +167,28 @@ static int build_baldur_shaped_tree(void *fdt)
     if (fdt_setprop_cell(fdt, tlmm, "#gpio-cells", 2)) return 9;
     if (fdt_setprop_cell(fdt, tlmm, "phandle", 2)) return 10;
 
-    int state = fdt_add_subnode(fdt, tlmm, "ts-int-default-state");
+    int state = fdt_add_subnode(fdt, tlmm, "tp_reset_gpio");
     if (state < 0) return 11;
-    if (fdt_setprop_string(fdt, state, "pins", "gpio158")) return 12;
-    if (fdt_setprop_string(fdt, state, "function", "gpio")) return 13;
     if (fdt_setprop_cell(fdt, state, "phandle", 3)) return 14;
-    int reset_state = fdt_add_subnode(fdt, tlmm, "ts-reset-default-state");
-    if (reset_state < 0) return 15;
-    if (fdt_setprop_string(fdt, reset_state, "pins", "gpio66")) return 16;
-    if (fdt_setprop_string(fdt, reset_state, "function", "gpio")) return 17;
-    if (fdt_setprop_cell(fdt, reset_state, "phandle", 4)) return 18;
+    int mux = fdt_add_subnode(fdt, state, "mux");
+    if (mux < 0) return 12;
+    if (fdt_setprop_string(fdt, mux, "pins", "gpio66")) return 15;
+    if (fdt_setprop_string(fdt, mux, "function", "gpio")) return 16;
+    int config = fdt_add_subnode(fdt, state, "config");
+    if (config < 0) return 17;
+    if (fdt_setprop_string(fdt, config, "pins", "gpio66")) return 18;
+    if (fdt_setprop_empty(fdt, config, "bias-pull-up")) return 52;
+    /* Not named by pinctrl-0 and physically after the referenced state: if the
+     * walk leaves the subtree, this pin is charged to the panel's state. */
+    int neighbour = fdt_add_subnode(fdt, tlmm, "tp_unused_gpio");
+    if (neighbour < 0) return 41;
+    if (fdt_setprop_string(fdt, neighbour, "pins", "gpio77")) return 42;
+    if (fdt_setprop_cell(fdt, neighbour, "phandle", 4)) return 43;
 
     int gcc = fdt_add_subnode(fdt, soc, "clock-controller@100000");
     if (gcc < 0) return 19;
     if (fdt_setprop_string(fdt, gcc, "compatible", "qcom,gcc-kaanapali")) return 20;
-    uint32_t gcc_reg[4] = {0, 0x100000U, 0, 0x14000U};
+    uint32_t gcc_reg[4] = {0, 0x100000U, 0, 0x1f4200U};
     add_cells(blob, gcc_reg, 4);
     if (fdt_setprop(fdt, gcc, "reg", blob, sizeof(gcc_reg))) return 21;
     if (fdt_setprop_cell(fdt, gcc, "#clock-cells", 1)) return 22;
@@ -187,32 +196,48 @@ static int build_baldur_shaped_tree(void *fdt)
 
     int spi = fdt_add_subnode(fdt, soc, "spi@1a80000");
     if (spi < 0) return 24;
-    static const char spi_compatible[] = "qcom,spi-geni-qcom\0qcom,spi-geni\0";
+    static const char spi_compatible[] = "qcom,spi-geni\0qcom,spi-geni-qcom\0";
     if (fdt_setprop(fdt, spi, "compatible", spi_compatible, sizeof(spi_compatible))) return 25;
     uint32_t spi_reg[4] = {0, 0x1A80000U, 0, 0x4000U};
     add_cells(blob, spi_reg, 4);
     if (fdt_setprop(fdt, spi, "reg", blob, sizeof(spi_reg))) return 26;
     if (fdt_setprop_cell(fdt, spi, "#address-cells", 1)) return 27;
     if (fdt_setprop_cell(fdt, spi, "#size-cells", 0)) return 28;
-    uint32_t clocks[4] = {5U, 132U, 5U, 133U};
-    add_cells(blob, clocks, 4);
+    /* The only spi-max-frequency in the vendor tree is this controller cell
+     * (19.2 MHz); the panel node re-declares nothing. */
+    if (fdt_setprop_cell(fdt, spi, "spi-max-frequency", 19200000U)) return 44;
+    /* The firmware bus lists a single clock, id 128, named se-clk. */
+    uint32_t clocks[2] = {5U, 128U};
+    add_cells(blob, clocks, 2);
     if (fdt_setprop(fdt, spi, "clocks", blob, sizeof(clocks))) return 29;
-    const char clock_names[] = "se\0ahb\0";
-    if (fdt_setprop(fdt, spi, "clock-names", clock_names, sizeof(clock_names))) return 30;
+    if (fdt_setprop_string(fdt, spi, "clock-names", "se-clk")) return 30;
 
-    int panel = fdt_add_subnode(fdt, spi, "touchscreen@0");
+    int panel = fdt_add_subnode(fdt, spi, "novatek@0");
     if (panel < 0) return 31;
     if (fdt_setprop_string(fdt, panel, "compatible", "novatek,NVT-ts-spi")) return 32;
     if (fdt_setprop_cell(fdt, panel, "reg", 0)) return 33;
-    if (fdt_setprop_cell(fdt, panel, "spi-max-frequency", 4800000U)) return 34;
-    uint32_t irq[3] = {2U, 158U, 0U};
+    /* Singular, prefixed: this is the spelling the vendor tree uses, and the one
+     * round one missed, which is why it reported int=none. */
+    uint32_t reset[3] = {2U, 66U, 0U};
+    add_cells(blob, reset, 3);
+    if (fdt_setprop(fdt, panel, "novatek,reset-gpio", blob, sizeof(reset))) return 45;
+    uint32_t irq[3] = {2U, 158U, 0x2001U};
     add_cells(blob, irq, 3);
-    if (fdt_setprop(fdt, panel, "irq-gpios", blob, sizeof(irq))) return 35;
-    uint32_t states[2] = {3U, 4U};
-    add_cells(blob, states, 2);
+    if (fdt_setprop(fdt, panel, "novatek,irq-gpio", blob, sizeof(irq))) return 35;
+    uint32_t states[1] = {3U};
+    add_cells(blob, states, 1);
     if (fdt_setprop(fdt, panel, "pinctrl-0", blob, sizeof(states))) return 36;
     if (fdt_setprop_string(fdt, panel, "pinctrl-names", "default")) return 37;
     if (fdt_setprop_empty(fdt, panel, "novatek,pen-support")) return 38;
+    int criteria = fdt_add_subnode(fdt, panel, "novatek-mp-criteria-609F@0");
+    if (criteria < 0) return 46;
+    if (fdt_setprop_string(fdt, criteria, "compatible", "novatek-mp-criteria-609F")) return 47;
+    uint32_t sizes[4] = {0x1eU, 0x30U, 0x1eU, 0x30U};
+    add_cells(blob, sizes, 4);
+    if (fdt_setprop(fdt, criteria, "IC_X_CFG_SIZE", blob, 4)) return 48;
+    if (fdt_setprop(fdt, criteria, "IC_Y_CFG_SIZE", blob + 1, 4)) return 49;
+    if (fdt_setprop(fdt, criteria, "X_Channel", blob + 2, 4)) return 50;
+    if (fdt_setprop(fdt, criteria, "Y_Channel", blob + 3, 4)) return 51;
 
     if (fdt_pack(fdt)) return 39;
     return 0;
@@ -229,28 +254,82 @@ static void test_device_tree_read(void)
     status = kshim_dt_touch_nvt(fdt_memory, &board);
     fprintf(stderr, "nvt_test dt: status=%d node=%d bus=%d spi=%d tlmm=%d gcc=%d\n", status, board.node,
         board.bus_node, fdt_path_offset(fdt_memory, "/soc/spi@1a80000"),
-        fdt_path_offset(fdt_memory, "/soc/pinctrl@f100000"),
+        fdt_path_offset(fdt_memory, "/soc/pinctrl@f000000"),
         fdt_path_offset(fdt_memory, "/soc/clock-controller@100000")); fflush(stderr);
     assert(status == 0);
     assert(board.node >= 0 && board.bus_node >= 0);
     assert(board.se_base == 0x1A80000U && board.se_size == 0x4000U);
     assert(board.chip_select == 0U);
-    assert(board.max_hz == 4800000U);
+    /* On this board the speed is a controller cell, not a panel cell. */
+    assert(board.max_hz_bus == 19200000U && board.max_hz_child == 0U);
+    assert(board.max_hz == 19200000U);
     assert(board.pen_support);
-    assert(strcmp(board.bus_compatible, "qcom,spi-geni-qcom") == 0);
-    assert(board.int_pin == 158U && board.int_addr == 0xF19E004U);
-    /* The vendor node names no reset gpio; only the pinctrl state reveals it. */
-    assert(board.reset_pin == KSHIM_NVT_NO_PIN);
-    assert(board.pin_count == 2U);
-    assert(board.pin[0] == 158U || board.pin[0] == 66U);
-    assert(board.pin[0] + board.pin[1] == 224U);
-    assert(board.clock_count == 2U);
-    assert(board.clock_id[0] == 132U && board.clock_id[1] == 133U);
-    assert(strcmp(board.clock_name[0], "se") == 0);
-    assert(strcmp(board.clock_name[1], "ahb") == 0);
-    assert(board.gcc_base == 0x100000U && board.gcc_size == 0x14000U);
+    assert(strcmp(board.bus_compatible, "qcom,spi-geni") == 0);
+    /* Both lines come from the vendor's singular, prefixed properties. The
+     * interrupt line has always been 158; round one only looked for irq-gpios. */
+    assert(board.int_pin == 158U && board.int_addr == 0xF09E004U);
+    assert(board.int_flags == 0x2001U);
+    assert(board.reset_pin == 66U && board.reset_addr == 0xF042004U);
+    assert(board.tlmm_base == 0xF000000U && board.tlmm_gpio_count == 217U);
+    /* mux{} and config{} name gpio66 twice: one state, one pin. The
+     * unreferenced state that follows it must not leak gpio77 into the list. */
+    assert(board.pin_count == 1U);
+    assert(board.pin[0] == 66U);
+    assert(strcmp(board.pin_state[0], "tp_reset_gpio") == 0);
+    /* A single bus clock is normal here and still has to be recorded in full. */
+    assert(board.clock_count == 1U);
+    assert(board.clock_id[0] == 128U);
+    assert(strcmp(board.clock_name[0], "se-clk") == 0);
+    assert(board.gcc_base == 0x100000U && board.gcc_size == 0x1f4200U);
+    assert(board.x_channels == 30U && board.y_channels == 48U);
+    assert(board.ic_x_cfg_size == 30U && board.ic_y_cfg_size == 48U);
     /* Reporting must be safe to call; it is the point of round one. */
     kshim_nvt_report(&board);
+}
+
+/* The same board with upstream spellings must read the same way, so the vendor
+ * fix does not become the only shape the parser understands. */
+static void test_upstream_naming_fallback(void)
+{
+    static uint8_t vendor[TREE_SIZE], tree[TREE_SIZE];
+    assert(build_baldur_shaped_tree(vendor) == 0);
+    /* The builder packs the blob, so fdt_setprop has no tailroom left. Open the
+     * same tree into a fresh buffer before renaming anything. */
+    assert(fdt_open_into(vendor, tree, TREE_SIZE) == 0);
+    int panel = fdt_path_offset(tree, "/soc/spi@1a80000/novatek@0");
+    int spi = fdt_path_offset(tree, "/soc/spi@1a80000");
+    assert(panel >= 0 && spi >= 0);
+    int length = 0;
+    const void *value;
+    uint8_t spec[12];
+
+    value = fdt_getprop(tree, panel, "novatek,irq-gpio", &length);
+    assert(value && length == (int)sizeof(spec));
+    memcpy(spec, value, sizeof(spec));
+    assert(fdt_setprop(tree, panel, "irq-gpios", spec, sizeof(spec)) == 0);
+    assert(fdt_delprop(tree, panel, "novatek,irq-gpio") == 0);
+
+    value = fdt_getprop(tree, panel, "novatek,reset-gpio", &length);
+    assert(value && length == (int)sizeof(spec));
+    memcpy(spec, value, sizeof(spec));
+    assert(fdt_setprop(tree, panel, "reset-gpios", spec, sizeof(spec)) == 0);
+    assert(fdt_delprop(tree, panel, "novatek,reset-gpio") == 0);
+
+    /* Move the speed onto the panel: a child declaration has to win. */
+    assert(fdt_setprop_cell(tree, panel, "spi-max-frequency", 4800000U) == 0);
+    assert(fdt_delprop(tree, spi, "spi-max-frequency") == 0);
+    assert(fdt_pack(tree) == 0);
+    assert(dt_validate(tree, fdt_totalsize((void *)tree)) == 0);
+
+    struct kshim_nvt_board board;
+    assert(kshim_dt_touch_nvt(tree, &board) == 0);
+    assert(board.int_pin == 158U && board.int_addr == 0xF09E004U);
+    assert(board.reset_pin == 66U && board.reset_addr == 0xF042004U);
+    assert(board.int_flags == 0x2001U);
+    assert(board.max_hz_child == 4800000U && board.max_hz_bus == 0U);
+    assert(board.max_hz == 4800000U);
+    assert(board.pin_count == 1U && board.pin[0] == 66U);
+    assert(board.x_channels == 30U && board.y_channels == 48U);
 }
 
 static void test_chosen_export_round_trip(void)
@@ -273,32 +352,40 @@ static void test_chosen_export_round_trip(void)
     int chosen = fdt_path_offset(handoff, "/chosen");
     assert(chosen >= 0);
     int length = 0;
-    const fdt32_t *record = fdt_getprop(handoff, chosen, "kshim,nvt-dt-v1", &length);
+    const fdt32_t *record = fdt_getprop(handoff, chosen, "kshim,nvt-dt-v2", &length);
     assert(record != NULL);
     assert(length == KSHIM_NVT_DT_FIELD_COUNT * 4);
-    assert(fdt32_to_cpu(record[KSHIM_NVT_DT_VERSION]) == 1U);
+    assert(fdt32_to_cpu(record[KSHIM_NVT_DT_VERSION]) == KSHIM_NVT_DT_EXPORT_VERSION);
     assert(fdt32_to_cpu(record[KSHIM_NVT_DT_STATUS]) == 0U);
     assert(fdt32_to_cpu(record[KSHIM_NVT_DT_SE_BASE_LO]) == 0x1A80000U);
     assert(fdt32_to_cpu(record[KSHIM_NVT_DT_SE_SIZE_LO]) == 0x4000U);
-    assert(fdt32_to_cpu(record[KSHIM_NVT_DT_MAX_HZ]) == 4800000U);
+    assert(fdt32_to_cpu(record[KSHIM_NVT_DT_MAX_HZ]) == 19200000U);
+    assert(fdt32_to_cpu(record[KSHIM_NVT_DT_HZ_BUS]) == 19200000U);
+    assert(fdt32_to_cpu(record[KSHIM_NVT_DT_HZ_CHILD]) == 0U);
     assert(fdt32_to_cpu(record[KSHIM_NVT_DT_PEN_SUPPORT]) == 1U);
     assert(fdt32_to_cpu(record[KSHIM_NVT_DT_INT_PIN]) == 158U);
-    assert(fdt32_to_cpu(record[KSHIM_NVT_DT_INT_ADDR_LO]) == 0xF19E004U);
-    assert(fdt32_to_cpu(record[KSHIM_NVT_DT_RESET_PIN]) == KSHIM_NVT_NO_PIN);
-    assert(fdt32_to_cpu(record[KSHIM_NVT_DT_PIN_COUNT]) == 2U);
-    assert(fdt32_to_cpu(record[KSHIM_NVT_DT_PIN0]) +
-           fdt32_to_cpu(record[KSHIM_NVT_DT_PIN0 + 1]) == 224U);
-    assert(fdt32_to_cpu(record[KSHIM_NVT_DT_CLOCK_COUNT]) == 2U);
-    assert(fdt32_to_cpu(record[KSHIM_NVT_DT_CLOCK0]) == 132U);
-    assert(fdt32_to_cpu(record[KSHIM_NVT_DT_CLOCK0 + 1]) == 133U);
+    assert(fdt32_to_cpu(record[KSHIM_NVT_DT_INT_ADDR_LO]) == 0xF09E004U);
+    assert(fdt32_to_cpu(record[KSHIM_NVT_DT_INT_FLAGS]) == 0x2001U);
+    assert(fdt32_to_cpu(record[KSHIM_NVT_DT_RESET_PIN]) == 66U);
+    assert(fdt32_to_cpu(record[KSHIM_NVT_DT_RESET_ADDR_LO]) == 0xF042004U);
+    assert(fdt32_to_cpu(record[KSHIM_NVT_DT_PIN_COUNT]) == 1U);
+    assert(fdt32_to_cpu(record[KSHIM_NVT_DT_PIN0]) == 66U);
+    assert(fdt32_to_cpu(record[KSHIM_NVT_DT_PIN0 + 1]) == 0U);
+    assert(fdt32_to_cpu(record[KSHIM_NVT_DT_CLOCK_COUNT]) == 1U);
+    assert(fdt32_to_cpu(record[KSHIM_NVT_DT_CLOCK0]) == 128U);
     assert(fdt32_to_cpu(record[KSHIM_NVT_DT_GCC_BASE_LO]) == 0x100000U);
+    assert(fdt32_to_cpu(record[KSHIM_NVT_DT_TLMM_BASE_LO]) == 0xF000000U);
+    assert(fdt32_to_cpu(record[KSHIM_NVT_DT_TLMM_GPIO_COUNT]) == 217U);
+    assert(fdt32_to_cpu(record[KSHIM_NVT_DT_X_CHANNELS]) == 30U);
+    assert(fdt32_to_cpu(record[KSHIM_NVT_DT_Y_CHANNELS]) == 48U);
+    assert(fdt32_to_cpu(record[KSHIM_NVT_DT_IC_X_CFG_SIZE]) == 30U);
+    assert(fdt32_to_cpu(record[KSHIM_NVT_DT_IC_Y_CFG_SIZE]) == 48U);
 
     const char *bus = fdt_getprop(handoff, chosen, "kshim,nvt-dt-bus", &length);
-    assert(bus && strcmp(bus, "qcom,spi-geni-qcom") == 0);
+    assert(bus && strcmp(bus, "qcom,spi-geni") == 0);
     const char *clock0 = fdt_getprop(handoff, chosen, "kshim,nvt-dt-clock-0", &length);
-    assert(clock0 && strcmp(clock0, "132:se") == 0);
-    const char *clock1 = fdt_getprop(handoff, chosen, "kshim,nvt-dt-clock-1", &length);
-    assert(clock1 && strcmp(clock1, "133:ahb") == 0);
+    assert(clock0 && strcmp(clock0, "128:se-clk") == 0);
+    assert(fdt_getprop(handoff, chosen, "kshim,nvt-dt-clock-1", &length) == NULL);
 }
 
 static void test_chosen_export_without_probe(void)
@@ -313,9 +400,9 @@ static void test_chosen_export_without_probe(void)
     assert(kshim_nvt_export(handoff) == 0);
     int chosen = fdt_path_offset(handoff, "/chosen");
     int length = 0;
-    const fdt32_t *record = fdt_getprop(handoff, chosen, "kshim,nvt-dt-v1", &length);
+    const fdt32_t *record = fdt_getprop(handoff, chosen, "kshim,nvt-dt-v2", &length);
     assert(record && length == KSHIM_NVT_DT_FIELD_COUNT * 4);
-    assert(fdt32_to_cpu(record[KSHIM_NVT_DT_VERSION]) == 1U);
+    assert(fdt32_to_cpu(record[KSHIM_NVT_DT_VERSION]) == KSHIM_NVT_DT_EXPORT_VERSION);
     assert((int32_t)fdt32_to_cpu(record[KSHIM_NVT_DT_STATUS]) == -ENODATA);
     assert(fdt_getprop(handoff, chosen, "kshim,nvt-dt-bus", &length) == NULL);
 }
@@ -328,6 +415,7 @@ int main(void)
     test_identity_probe();
     test_read_bytes_repages();
     test_device_tree_read();
+    test_upstream_naming_fallback();
     /* Order matters: the "never probed" case has to be observed before anything
      * records a snapshot (the recorder is process-static by design). */
     test_chosen_export_without_probe();

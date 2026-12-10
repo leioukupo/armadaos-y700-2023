@@ -13,6 +13,8 @@
  * serial engine is a boot-hanging risk. */
 
 #define KSHIM_NVT_NO_PIN 0xFFFFFFFFU
+#define KSHIM_NVT_PIN_SLOTS 4
+#define KSHIM_NVT_CLOCK_SLOTS 4
 
 struct kshim_nvt_board {
     int node;                            /* controller DT node, -1 if absent */
@@ -22,15 +24,22 @@ struct kshim_nvt_board {
     uint64_t se_base, se_size;           /* GENI serial engine window */
     uint64_t gcc_base, gcc_size;         /* recorded only, never written in R1 */
     uint32_t chip_select;                /* child reg */
-    uint32_t max_hz;                     /* spi-max-frequency */
+    uint32_t max_hz;                     /* effective speed: child, else bus node */
+    uint32_t max_hz_bus;                 /* speed declared on the SPI controller */
+    uint32_t max_hz_child;               /* speed re-declared on the panel, 0 if not */
     uint32_t int_pin, reset_pin;         /* TLMM numbers, KSHIM_NVT_NO_PIN if absent */
+    uint32_t int_flags, reset_flags;     /* raw gpio specifier flags, undecoded */
     uintptr_t int_addr, reset_addr;      /* resolved by the linear TLMM rule */
-    unsigned pin_count;                  /* pins named by the child's pinctrl-0 */
-    uint32_t pin[4];
-    char pin_state[4][24];               /* state node name each pin came from */
+    uint64_t tlmm_base;                  /* provider reg those addresses came from */
+    uint32_t tlmm_gpio_count;            /* pin count the layout table supplied */
+    uint32_t ic_x_cfg_size, ic_y_cfg_size;   /* panel criteria subnode */
+    uint32_t x_channels, y_channels;         /* panel criteria subnode */
+    unsigned pin_count;                  /* distinct pins named by pinctrl-0 */
+    uint32_t pin[KSHIM_NVT_PIN_SLOTS];
+    char pin_state[KSHIM_NVT_PIN_SLOTS][24]; /* state node name each pin came from */
     unsigned clock_count;
-    uint32_t clock_id[4];
-    char clock_name[4][16];
+    uint32_t clock_id[KSHIM_NVT_CLOCK_SLOTS];
+    char clock_name[KSHIM_NVT_CLOCK_SLOTS][16];
     bool pen_support;
 };
 
@@ -89,8 +98,22 @@ enum {
     KSHIM_NVT_DT_CLOCK1,
     KSHIM_NVT_DT_CLOCK2,
     KSHIM_NVT_DT_CLOCK3,
-    KSHIM_NVT_DT_FIELD_COUNT      /* == 29 cells == 116 bytes                  */
+    /* --- appended by R1a-fix (export version 2), never reordered ------------ */
+    KSHIM_NVT_DT_INT_FLAGS,       /* 0x2001 here: polarity+pull, kept raw      */
+    KSHIM_NVT_DT_RESET_FLAGS,
+    KSHIM_NVT_DT_HZ_BUS,          /* what the tree declares on the serial eng. */
+    KSHIM_NVT_DT_HZ_CHILD,        /* panel-level re-declaration, 0 if absent   */
+    KSHIM_NVT_DT_TLMM_BASE_HI,    /* R1b needs the TLMM base the firmware tree */
+    KSHIM_NVT_DT_TLMM_BASE_LO,    /* actually carries, not the Linux one       */
+    KSHIM_NVT_DT_TLMM_GPIO_COUNT,
+    KSHIM_NVT_DT_IC_X_CFG_SIZE,   /* panel geometry for the R2/R5 event decode */
+    KSHIM_NVT_DT_IC_Y_CFG_SIZE,
+    KSHIM_NVT_DT_X_CHANNELS,
+    KSHIM_NVT_DT_Y_CHANNELS,
+    KSHIM_NVT_DT_FIELD_COUNT      /* == 40 cells == 160 bytes                  */
 };
+
+#define KSHIM_NVT_DT_EXPORT_VERSION 2U
 
 /* Called from the round-one probe with whatever the parser produced. */
 void kshim_nvt_record(const struct kshim_nvt_board *board, int status);
@@ -99,10 +122,11 @@ void kshim_nvt_record(const struct kshim_nvt_board *board, int status);
  * nothing was probed (so a decoder can tell "round absent" from "no chip"). */
 int kshim_nvt_snapshot(struct kshim_nvt_board *board);
 
-/* Writes /chosen:kshim,nvt-dt-v1 (KSHIM_NVT_DT_FIELD_COUNT u32 cells),
- * :kshim,nvt-dt-bus and :kshim,nvt-dt-pins (one cell per pinctrl state name,
- * NUL-separated names are not cells, so the state names stay out of the
- * record). The caller supplies the payload Linux DT with an existing /chosen
+/* Writes /chosen:kshim,nvt-dt-v<export version> (KSHIM_NVT_DT_FIELD_COUNT u32
+ * cells), :kshim,nvt-dt-bus and one :kshim,nvt-dt-clock-<n> per recorded bus
+ * clock ("<id>:<name>", enough to transcribe the GCC clock table). Pinctrl
+ * state names stay out of the fixed record: the decoder needs the pin numbers.
+ * The caller supplies the payload Linux DT with an existing /chosen
  * node and spare capacity; a libfdt error is diagnostic only and must never
  * stop the payload boot. Returns 0 or the first libfdt error. */
 int kshim_nvt_export(void *fdt);
