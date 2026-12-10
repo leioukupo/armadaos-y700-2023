@@ -24,12 +24,39 @@ Android 侧 adb 复核（`HA2PT55G`）：`ro.boot.verifiedbootstate=green`、
 `ro.boot.flash.locked=1`、`ro.boot.slot_suffix=_a` —— 写入我们重打包的 boot_a 之后
 系统自己报告仍是 locked+green，这是 AVB 那条结论由 OS 侧属性给出的独立确认 |
 **PASS（层1，三条路全通）** | |
+| R0.7b-3 | 2026-12-10 | **层3（R1a-obs `7f8dd04d…`）上机**：拿 SM8850P 的 SE/clock/pin 事实 | `7f8dd04d…` → 镜像 `a644c04f…` | 只写 `boot_a`（`boot_b` 未动） | 写入与读回都正确（`ab258f99 → a644c04f`），但**重启后落到 Android，ArmadaOS 起不来**（2.5 分钟不可达）；Android 侧仍 `slot_suffix=_a`、`verifiedbootstate=green`，说明启动器跑了并 handoff 到 base Android。根因：我们这份 runtime **没有磁盘引导** —— `strings` 对比出厂那份：`armada,boot-source` 1→**0**、`ext4` 2→**0**、契约标记 `ARMADA_LINUX_MIRROR_V1` 缺失。所以 type=7 的「机身 Linux」条目无法 staging，回落 `[0] 原厂 Android` | **FAIL（构料不全，非引导链问题）** | |
+| R0.7b-3-fix | 2026-12-10 | 按官方 recipe 重建带磁盘引导的 R1a-obs runtime | 构建中 | 不写 | 官方 `build_files/build-edl-runtime.sh` 才是出货构法：pinned BearSSL `7bea48e5e850ab4cafbe68d3765cdaba13a86d6f` + 用仓库内**公钥** `system_files/etc/pki/containers/armadaos-freedom.pub` 生成 `armada_disk_boot_key.h`，再加 `-DKSHIM_STANDALONE=OFF -DKSHIM_RUNTIME_SLOT_SIZE=0x400000 -DKSHIM_UEFI_PAYLOAD= -DCMAKE_BUILD_TYPE=Release` 与 `runtimeCmakeArgs`；脚本还硬性要求 `ARMADA_LINUX_MIRROR_V1` 标记与 5 个 `*:BOOL=OFF` | 进行中 | |
 | R1b | | 认领 SPI19 SE + pinmux + clock，读 chip ver / trim | | | `kshim: nvt stage=… id=…` | 阻塞：缺 SM8850P GCC 表 | |
 | R2 | | 复位脉冲（gpio66）+ int（gpio158），读 FWINFO 与 x_max/y_max | | | `nvt: fwinfo …` | | |
 | R3 | | host-download `novatek_ts_fw.bin`，等 `st=a3` | | | `nvt: dl step=… err=0` / `run st=a3 polls=…` | | |
 | R4 | | 20 ms 轮询报告窗 → 触点 → 菜单可点 | | | `nvt: live … good=…` + `tch#` raw/nat/ptr | | |
 | R5 | | 轴向标定 + handoff teardown（Android 触屏回归） | | | 单点定点日志；Android 点击与息屏唤醒复测 | | |
 | R6 | | 主机侧解码测试、defconfig 打开、文档收口 | | | `just check` + kshim host tests | | |
+
+## 刷进去的 runtime 必须先过"构料等同"这道闸（层3 的教训）
+
+只比 magic 字符串不够。以后任何自研 runtime 上机前，必须：
+
+1. 用官方 `build_files/build-edl-runtime.sh` 的构法（或等价 cmake 参数集）构建：
+   pinned BearSSL `7bea48e5…` + 由 `system_files/etc/pki/containers/armadaos-freedom.pub`
+   生成的 `armada_disk_boot_key.h` + `-DKSHIM_STANDALONE=OFF`
+   `-DKSHIM_RUNTIME_SLOT_SIZE=0x400000 -DKSHIM_UEFI_PAYLOAD= -DCMAKE_BUILD_TYPE=Release`
+   加上 `edl-devices.json` 里该型号的 `runtimeCmakeArgs`。
+2. 与出厂 runtime 做**特征串差分**，至少这几项必须齐：
+   `ARMADA_LINUX_MIRROR_V1`（官方脚本硬性断言）、`armada,boot-source`、`ext4`、
+   以及 `KSCFGR1/KSBOOTL1/ARMUPD1/VNDRBOOT/AVB0` 那批。
+3. 检查 `CMakeCache.txt` 里 `KSHIM_STANDALONE` 与四个 `KSHIM_DIAG_*`、
+   `KSHIM_RAMOOPS_RECOVERY_ONLY` 都是 `BOOL=OFF`。
+4. **更正**：我先前写的"自研 runtime 是出厂 runtime 的正当替身"是**错的**——当时只核了
+   存储/设置那批魔数，漏掉整个磁盘引导子系统（type=7 条目靠它），正是层3 失败的原因。
+
+## 退路（实测存在，不需要 9008 写）
+
+启动器菜单的进阶动作里有 **A/B 槽切换**（`menu_locale.c`：`Switch to slot A/B`，
+并有"该槽未通过引导检查则不可选"的保护），另有 **9008 下载模式**排队动作。
+层3 把 A 槽换成我们的 runtime 后 ArmadaOS 起不来，但 A 槽的启动器本身仍然工作
+（菜单在、Android 进得去、仍 locked+green），所以走菜单切到 B（B 槽是原厂
+`88bb20d1…`）即可回到 ArmadaOS 再把 A 槽写回。**这条退路比 EDL 写入可靠得多，优先用它。**
 
 ## R0.7b 备好待选的可刷镜像（都在 comfyui `/srv/y700/g5/artifacts/`，闸门 I1–I5 全 true）
 
