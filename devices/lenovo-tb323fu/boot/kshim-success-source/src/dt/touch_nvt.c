@@ -199,3 +199,89 @@ void kshim_nvt_report(const struct kshim_nvt_board *board)
     printf("nvt dt gcc=%llx+%llx (not touched)\n", (unsigned long long)board->gcc_base,
         (unsigned long long)board->gcc_size);
 }
+
+/* --- R1a-obs publication -------------------------------------------------
+ * The snapshot lives here rather than in platform.c so the parser, the report
+ * and the export share one copy of the truth, and so the host test can drive
+ * record()+export() without any platform scaffolding.
+ */
+static struct kshim_nvt_board NvtSnapshot;
+static int NvtSnapshotStatus = -ENODATA;
+
+void kshim_nvt_record(const struct kshim_nvt_board *board, int status)
+{
+    if (!board) { NvtSnapshotStatus = -EINVAL; return; }
+    NvtSnapshot = *board;
+    NvtSnapshotStatus = status;
+}
+
+int kshim_nvt_snapshot(struct kshim_nvt_board *board)
+{
+    if (NvtSnapshotStatus == -ENODATA) return -ENODATA;
+    if (board) *board = NvtSnapshot;
+    return NvtSnapshotStatus;
+}
+
+static uint32_t hi32(uint64_t value) { return (uint32_t)(value >> 32); }
+static uint32_t lo32(uint64_t value) { return (uint32_t)(value & 0xFFFFFFFFU); }
+
+int kshim_nvt_export(void *fdt)
+{
+    int chosen = fdt_path_offset(fdt, "/chosen");
+    if (chosen < 0) return chosen;
+
+    fdt32_t record[KSHIM_NVT_DT_FIELD_COUNT];
+    for (unsigned i = 0; i < KSHIM_NVT_DT_FIELD_COUNT; ++i) record[i] = 0;
+
+    const struct kshim_nvt_board *b = &NvtSnapshot;
+    int status = NvtSnapshotStatus;
+    record[KSHIM_NVT_DT_VERSION] = cpu_to_fdt32(1U);
+    record[KSHIM_NVT_DT_STATUS] = cpu_to_fdt32((uint32_t)(int32_t)status);
+    if (status != -ENODATA) {
+        record[KSHIM_NVT_DT_SE_BASE_HI] = cpu_to_fdt32(hi32(b->se_base));
+        record[KSHIM_NVT_DT_SE_BASE_LO] = cpu_to_fdt32(lo32(b->se_base));
+        record[KSHIM_NVT_DT_SE_SIZE_HI] = cpu_to_fdt32(hi32(b->se_size));
+        record[KSHIM_NVT_DT_SE_SIZE_LO] = cpu_to_fdt32(lo32(b->se_size));
+        record[KSHIM_NVT_DT_GCC_BASE_HI] = cpu_to_fdt32(hi32(b->gcc_base));
+        record[KSHIM_NVT_DT_GCC_BASE_LO] = cpu_to_fdt32(lo32(b->gcc_base));
+        record[KSHIM_NVT_DT_GCC_SIZE_HI] = cpu_to_fdt32(hi32(b->gcc_size));
+        record[KSHIM_NVT_DT_GCC_SIZE_LO] = cpu_to_fdt32(lo32(b->gcc_size));
+        record[KSHIM_NVT_DT_CHIP_SELECT] = cpu_to_fdt32(b->chip_select);
+        record[KSHIM_NVT_DT_MAX_HZ] = cpu_to_fdt32(b->max_hz);
+        record[KSHIM_NVT_DT_PEN_SUPPORT] = cpu_to_fdt32(b->pen_support ? 1U : 0U);
+        record[KSHIM_NVT_DT_INT_PIN] = cpu_to_fdt32(b->int_pin);
+        record[KSHIM_NVT_DT_INT_ADDR_LO] = cpu_to_fdt32(lo32((uint64_t)b->int_addr));
+        record[KSHIM_NVT_DT_INT_ADDR_HI] = cpu_to_fdt32(hi32((uint64_t)b->int_addr));
+        record[KSHIM_NVT_DT_RESET_PIN] = cpu_to_fdt32(b->reset_pin);
+        record[KSHIM_NVT_DT_RESET_ADDR_LO] = cpu_to_fdt32(lo32((uint64_t)b->reset_addr));
+        record[KSHIM_NVT_DT_RESET_ADDR_HI] = cpu_to_fdt32(hi32((uint64_t)b->reset_addr));
+        record[KSHIM_NVT_DT_PIN_COUNT] = cpu_to_fdt32((uint32_t)b->pin_count);
+        for (unsigned i = 0; i < 4 && i < b->pin_count; ++i)
+            record[KSHIM_NVT_DT_PIN0 + i] = cpu_to_fdt32(b->pin[i]);
+        record[KSHIM_NVT_DT_CLOCK_COUNT] = cpu_to_fdt32((uint32_t)b->clock_count);
+        for (unsigned i = 0; i < 4 && i < b->clock_count; ++i)
+            record[KSHIM_NVT_DT_CLOCK0 + i] = cpu_to_fdt32(b->clock_id[i]);
+    }
+
+    int rc = fdt_setprop(fdt, chosen, "kshim,nvt-dt-v1", record, sizeof(record));
+    if (rc) return rc;
+
+    /* Strings and the clock names go as separate properties: the record stays a
+     * fixed-size decode target. Empty strings mean "the tree did not name it". */
+    if (status != -ENODATA) {
+        rc = fdt_setprop_string(fdt, chosen, "kshim,nvt-dt-bus",
+                                b->bus_compatible[0] ? b->bus_compatible : "");
+        if (rc) return rc;
+        for (unsigned i = 0; i < b->clock_count && i < 4; ++i) {
+            char cell[24];
+            snprintf(cell, sizeof(cell), "kshim,nvt-dt-clock-%u", i);
+            /* id + name in one line, e.g. "132:se", so the SM8850P clock table
+             * can be transcribed from the decoded output alone. */
+            char value[40];
+            snprintf(value, sizeof(value), "%u:%s", b->clock_id[i], b->clock_name[i]);
+            rc = fdt_setprop_string(fdt, chosen, cell, value);
+            if (rc) return rc;
+        }
+    }
+    return 0;
+}

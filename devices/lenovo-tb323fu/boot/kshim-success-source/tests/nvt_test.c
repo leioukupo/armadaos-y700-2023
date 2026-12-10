@@ -252,6 +252,73 @@ static void test_device_tree_read(void)
     kshim_nvt_report(&board);
 }
 
+static void test_chosen_export_round_trip(void)
+{
+    /* R1a-obs is the whole point of the first flash: on TB323FU the launcher has
+     * no readable console, so the payload Linux /chosen is the only channel.
+     * Decode the published record exactly the way the OS side will. */
+    static uint8_t tree[TREE_SIZE];
+    assert(build_baldur_shaped_tree(tree) == 0);
+    struct kshim_nvt_board board;
+    assert(kshim_dt_touch_nvt(tree, &board) == 0);
+    kshim_nvt_record(&board, 0);
+
+    static uint8_t handoff[TREE_SIZE];
+    assert(fdt_create_empty_tree(handoff, TREE_SIZE) == 0);
+    assert(fdt_add_subnode(handoff, 0, "chosen") >= 0);
+    assert(kshim_nvt_export(handoff) == 0);
+    assert(dt_validate(handoff, fdt_totalsize((void *)handoff)) == 0);
+
+    int chosen = fdt_path_offset(handoff, "/chosen");
+    assert(chosen >= 0);
+    int length = 0;
+    const fdt32_t *record = fdt_getprop(handoff, chosen, "kshim,nvt-dt-v1", &length);
+    assert(record != NULL);
+    assert(length == KSHIM_NVT_DT_FIELD_COUNT * 4);
+    assert(fdt32_to_cpu(record[KSHIM_NVT_DT_VERSION]) == 1U);
+    assert(fdt32_to_cpu(record[KSHIM_NVT_DT_STATUS]) == 0U);
+    assert(fdt32_to_cpu(record[KSHIM_NVT_DT_SE_BASE_LO]) == 0x1A80000U);
+    assert(fdt32_to_cpu(record[KSHIM_NVT_DT_SE_SIZE_LO]) == 0x4000U);
+    assert(fdt32_to_cpu(record[KSHIM_NVT_DT_MAX_HZ]) == 4800000U);
+    assert(fdt32_to_cpu(record[KSHIM_NVT_DT_PEN_SUPPORT]) == 1U);
+    assert(fdt32_to_cpu(record[KSHIM_NVT_DT_INT_PIN]) == 158U);
+    assert(fdt32_to_cpu(record[KSHIM_NVT_DT_INT_ADDR_LO]) == 0xF19E004U);
+    assert(fdt32_to_cpu(record[KSHIM_NVT_DT_RESET_PIN]) == KSHIM_NVT_NO_PIN);
+    assert(fdt32_to_cpu(record[KSHIM_NVT_DT_PIN_COUNT]) == 2U);
+    assert(fdt32_to_cpu(record[KSHIM_NVT_DT_PIN0]) +
+           fdt32_to_cpu(record[KSHIM_NVT_DT_PIN0 + 1]) == 224U);
+    assert(fdt32_to_cpu(record[KSHIM_NVT_DT_CLOCK_COUNT]) == 2U);
+    assert(fdt32_to_cpu(record[KSHIM_NVT_DT_CLOCK0]) == 132U);
+    assert(fdt32_to_cpu(record[KSHIM_NVT_DT_CLOCK0 + 1]) == 133U);
+    assert(fdt32_to_cpu(record[KSHIM_NVT_DT_GCC_BASE_LO]) == 0x100000U);
+
+    const char *bus = fdt_getprop(handoff, chosen, "kshim,nvt-dt-bus", &length);
+    assert(bus && strcmp(bus, "qcom,spi-geni-qcom") == 0);
+    const char *clock0 = fdt_getprop(handoff, chosen, "kshim,nvt-dt-clock-0", &length);
+    assert(clock0 && strcmp(clock0, "132:se") == 0);
+    const char *clock1 = fdt_getprop(handoff, chosen, "kshim,nvt-dt-clock-1", &length);
+    assert(clock1 && strcmp(clock1, "133:ahb") == 0);
+}
+
+static void test_chosen_export_without_probe(void)
+{
+    /* A build that never probed must be distinguishable from "chip absent":
+     * publish version + the -ENODATA status and leave the rest zero. */
+    static uint8_t handoff[TREE_SIZE];
+    struct kshim_nvt_board unused;
+    assert(fdt_create_empty_tree(handoff, TREE_SIZE) == 0);
+    assert(fdt_add_subnode(handoff, 0, "chosen") >= 0);
+    assert(kshim_nvt_snapshot(&unused) == -ENODATA);
+    assert(kshim_nvt_export(handoff) == 0);
+    int chosen = fdt_path_offset(handoff, "/chosen");
+    int length = 0;
+    const fdt32_t *record = fdt_getprop(handoff, chosen, "kshim,nvt-dt-v1", &length);
+    assert(record && length == KSHIM_NVT_DT_FIELD_COUNT * 4);
+    assert(fdt32_to_cpu(record[KSHIM_NVT_DT_VERSION]) == 1U);
+    assert((int32_t)fdt32_to_cpu(record[KSHIM_NVT_DT_STATUS]) == -ENODATA);
+    assert(fdt_getprop(handoff, chosen, "kshim,nvt-dt-bus", &length) == NULL);
+}
+
 int main(void)
 {
     test_page_and_byte_encoding();
@@ -260,6 +327,10 @@ int main(void)
     test_identity_probe();
     test_read_bytes_repages();
     test_device_tree_read();
+    /* Order matters: the "never probed" case has to be observed before anything
+     * records a snapshot (the recorder is process-static by design). */
+    test_chosen_export_without_probe();
+    test_chosen_export_round_trip();
     printf("nvt_test: PASS\n");
     return 0;
 }

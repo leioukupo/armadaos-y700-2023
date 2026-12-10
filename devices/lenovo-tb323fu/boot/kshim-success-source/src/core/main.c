@@ -10,6 +10,9 @@
 #include <device_info.h>
 #include <boot_metrics.h>
 #include <boot_witness.h>
+#if defined(CONFIG_KSHIM_TOUCH_NVT_SPI) && CONFIG_KSHIM_TOUCH_NVT_SPI
+#include <touch_nvt.h>
+#endif
 #include <kshim_mmu.h>
 #include <storage_config.h>
 #if defined(KSHIM_DISK_BOOT) && KSHIM_DISK_BOOT
@@ -1496,6 +1499,13 @@ int kshim_main(
                     if (status == 0) {
                         /* Re-pack the modified DT, then validate the result. */
                         (void)kshim_boot_metrics_export(blob);
+#if defined(CONFIG_KSHIM_TOUCH_NVT_SPI) && CONFIG_KSHIM_TOUCH_NVT_SPI
+                        /* R1a-obs: the round-one Novatek facts have no other exit on
+                         * this board (no UART, empty pstore, no-map + STRICT_DEVMEM),
+                         * so they ride out as /chosen:kshim,nvt-dt-*. A fit failure is
+                         * diagnostic only and must not stop the payload handoff. */
+                        (void)kshim_nvt_export(blob);
+#endif
 #if defined(CONFIG_KSHIM_STORAGE_ENTRY_PROBE) && CONFIG_KSHIM_STORAGE_ENTRY_PROBE
                         /* Failure to fit diagnostics must not stop payload boot. */
                         if (fdt_open_into(blob, blob, sizeof(HandoffDtb)) == 0) {

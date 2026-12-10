@@ -46,3 +46,57 @@ int kshim_dt_touch_nvt(const void *fdt, struct kshim_nvt_board *board);
 
 /* One fact per printed line: the boot log ring truncates near 60 characters. */
 void kshim_nvt_report(const struct kshim_nvt_board *board);
+
+/* --- R1a-obs: publish the facts where they can actually be read back -------
+ *
+ * On TB323FU the runtime's printf goes to a PL011 UART that is not brought out,
+ * pstore is empty (the live handoff tree carries no ramoops node) and the
+ * launcher's reserved regions are no-map with CONFIG_STRICT_DEVMEM=y, so
+ * /dev/mem reads fail with EFAULT. The one reader-verified channel is
+ * /proc/device-tree/chosen/ -- which is exactly what kshim,boot-timing-ms,
+ * kshim,mmu-early and kshim,edl-probe already use. So round one publishes the
+ * same facts as a fixed big-endian u32 record in the payload Linux /chosen,
+ * and the OS side decodes it. Nothing here touches MMIO.
+ *
+ * Index order is frozen for v1; append, never reorder. */
+enum {
+    KSHIM_NVT_DT_VERSION = 0,
+    KSHIM_NVT_DT_STATUS,          /* 0 parsed, else negative errno as u32      */
+    KSHIM_NVT_DT_SE_BASE_HI,
+    KSHIM_NVT_DT_SE_BASE_LO,
+    KSHIM_NVT_DT_SE_SIZE_HI,
+    KSHIM_NVT_DT_SE_SIZE_LO,
+    KSHIM_NVT_DT_GCC_BASE_HI,     /* recorded only: R1 never writes GCC        */
+    KSHIM_NVT_DT_GCC_BASE_LO,
+    KSHIM_NVT_DT_GCC_SIZE_HI,
+    KSHIM_NVT_DT_GCC_SIZE_LO,
+    KSHIM_NVT_DT_CHIP_SELECT,
+    KSHIM_NVT_DT_MAX_HZ,
+    KSHIM_NVT_DT_PEN_SUPPORT,
+    KSHIM_NVT_DT_INT_PIN,         /* KSHIM_NVT_NO_PIN when the tree is silent  */
+    KSHIM_NVT_DT_INT_ADDR_LO,
+    KSHIM_NVT_DT_INT_ADDR_HI,
+    KSHIM_NVT_DT_RESET_PIN,
+    KSHIM_NVT_DT_RESET_ADDR_LO,
+    KSHIM_NVT_DT_RESET_ADDR_HI,
+    KSHIM_NVT_DT_PIN_COUNT,
+    KSHIM_NVT_DT_PIN0,            /* four fixed slots, unused ones zero        */
+    KSHIM_NVT_DT_CLOCK_COUNT,
+    KSHIM_NVT_DT_CLOCK0,          /* GCC clock ids, unresolved by design       */
+    KSHIM_NVT_DT_FIELD_COUNT      /* == 29                                    */
+};
+
+/* Called from the round-one probe with whatever the parser produced. */
+void kshim_nvt_record(const struct kshim_nvt_board *board, int status);
+
+/* Copies the last recording into *board; returns its status, or -ENODATA when
+ * nothing was probed (so a decoder can tell "round absent" from "no chip"). */
+int kshim_nvt_snapshot(struct kshim_nvt_board *board);
+
+/* Writes /chosen:kshim,nvt-dt-v1 (KSHIM_NVT_DT_FIELD_COUNT u32 cells),
+ * :kshim,nvt-dt-bus and :kshim,nvt-dt-pins (one cell per pinctrl state name,
+ * NUL-separated names are not cells, so the state names stay out of the
+ * record). The caller supplies the payload Linux DT with an existing /chosen
+ * node and spare capacity; a libfdt error is diagnostic only and must never
+ * stop the payload boot. Returns 0 or the first libfdt error. */
+int kshim_nvt_export(void *fdt);

@@ -448,6 +448,9 @@ static void nvt_probe_report(const struct kshim_resources *r)
     int status = kshim_dt_touch_nvt(r->fdt, &board);
     printf("nvt dt status %d\n", status);
     if (!status) kshim_nvt_report(&board);
+    /* There is no console on this board: keep the facts for the /chosen export
+     * that runs later, on the payload Linux device tree. */
+    kshim_nvt_record(&board, status);
 }
 #endif
 
