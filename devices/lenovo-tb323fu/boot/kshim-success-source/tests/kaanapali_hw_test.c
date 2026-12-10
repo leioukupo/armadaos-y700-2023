@@ -62,8 +62,17 @@ static void test_mux_and_bits(void)
 {
     /* PINGROUP(): function select starts at bit 2 and is wide enough for the
      * twelve entries; "gpio" is always index 0. */
-    assert(KSHIM_G5_TLMM_MUX_MASK == (0x7FFU << 2));
+    /* 12 functions with mux_bit 2 -> a 4-bit field at CTL[5:2]; bit 11 is
+     * egpio_present, which the real CTL of gpio48..51 has set. Masking wider
+     * than 4 bits turns that flag into a phantom "function 512". */
+    assert(KSHIM_G5_TLMM_MUX_WIDTH == 4U);
+    assert(KSHIM_G5_TLMM_MUX_MASK == (0xFU << 2));
     assert(((uint32_t)KSHIM_G5_TOUCH_MUX_QUP4_SE0 << KSHIM_G5_TLMM_MUX_SHIFT) == 0x00000004U);
+    /* The value the round-one read-back actually returned for gpio48..51:
+     * egpio_present plus a cleared mux, i.e. still plain GPIO. */
+    assert(((0x00000801U & KSHIM_G5_TLMM_MUX_MASK) >> KSHIM_G5_TLMM_MUX_SHIFT)
+           == KSHIM_G5_TLMM_MUX_GPIO);
+    assert((0x00000801U >> KSHIM_G5_TLMM_EGPIO_PRESENT) & 1U);
     assert(KSHIM_G5_TLMM_OUT_BIT == 1U && KSHIM_G5_TLMM_OE_BIT == 9U);
     assert(KSHIM_G5_TLMM_DRV_SHIFT == 6U && KSHIM_G5_TLMM_PULL_BIT == 0U);
 }

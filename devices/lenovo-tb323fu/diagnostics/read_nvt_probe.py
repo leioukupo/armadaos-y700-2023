@@ -117,14 +117,18 @@ def decode_mmio():
         entry = {"slot": label, "read": bool(cells[1] & (1 << index)), "pin": cells[at + 2],
                  "ctl_addr": ctl_addr, "ctl": cells[at + 3], "io": cells[at + 4]}
         if entry["read"]:
-            # Fields as declared by PINGROUP() in upstream pinctrl-kaanapali.c.
-            # The drive-strength width is not pinned down by that macro, so it
-            # is shown raw as bits 6..8 rather than translated into milliamps.
-            entry["mux"] = (entry["ctl"] >> 2) & 0x7FF
+            # Fields as declared by PINGROUP() in upstream pinctrl-kaanapali.c:
+            # 12 functions at mux_bit 2 -> a 4-bit field at CTL[5:2]; in/status
+            # bit 0, out bit 1, output-enable bit 9, drive strength from bit 6
+            # (its width is not pinned down by the macro, so it stays raw as
+            # bits 6..8), egpio_present bit 11. Masking mux wider than 4 bits
+            # turns egpio_present into a phantom "function 512".
+            entry["status_bit_0"] = entry["ctl"] & 1
+            entry["mux"] = (entry["ctl"] >> 2) & 0xF
             entry["out_bit"] = (entry["ctl"] >> 1) & 1
             entry["oe_bit"] = (entry["ctl"] >> 9) & 1
             entry["drive_bits_6_8"] = (entry["ctl"] >> 6) & 7
-            entry["pull_bit_0"] = entry["ctl"] & 1
+            entry["egpio_present"] = (entry["ctl"] >> 11) & 1
         out["pins"].append(entry)
         at += 5
     for key in ("vote", "halt", "rcg"):
@@ -231,9 +235,10 @@ def main():
             print("  %-4s gpio%-3s CTL %#010x = %08x   IO %#010x = %08x"
                   % (entry["slot"], entry["pin"], entry["ctl_addr"], entry["ctl"],
                      entry["ctl_addr"] + 4, entry["io"]))
-            print("        mux=%d out=%d oe=%d drive(6..8)=%d pull(bit0)=%d"
-                  % (entry["mux"], entry["out_bit"], entry["oe_bit"],
-                     entry["drive_bits_6_8"], entry["pull_bit_0"]))
+            print("        mux=%d%s out=%d oe=%d drive(6..8)=%d status=%d"
+                  % (entry["mux"], " (gpio)" if entry["mux"] == 0 else "",
+                     entry["out_bit"], entry["oe_bit"], entry["drive_bits_6_8"],
+                     entry["status_bit_0"]))
         print("  GCC vote  %#010x = %08x   bits: core=%s core_2x=%s SE0=%s"
               % (mmio["gcc"]["vote"]["addr"], mmio["gcc"]["vote"]["value"],
                  mmio["gcc"]["vote_bits"]["wrap4_core"],

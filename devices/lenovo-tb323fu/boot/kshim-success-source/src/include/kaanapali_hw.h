@@ -43,8 +43,16 @@
 #define KSHIM_G5_TLMM_PULL_BIT      0U
 #define KSHIM_G5_TLMM_IN_BIT        0U
 #define KSHIM_G5_TLMM_OUT_BIT       1U
-#define KSHIM_G5_TLMM_MUX_SHIFT     2U        /* function select, 11 bits wide  */
-#define KSHIM_G5_TLMM_MUX_MASK      (0x7FFU << KSHIM_G5_TLMM_MUX_SHIFT)
+/* Function select. PINGROUP() lists 12 functions with mux_bit = 2, and
+ * pinctrl-msm derives the field width from the function count: fls(12 - 1) = 4
+ * bits, so MUX is CTL[5:2]. Bit 11 is NOT part of the mux field -- PINGROUP()
+ * names it egpio_present, and it is set on the four serial-engine lanes on this
+ * board. Reading mux as an 11-bit field turns that flag into a phantom
+ * "function 512", which is exactly the mistake the round-one readout exposed. */
+#define KSHIM_G5_TLMM_MUX_SHIFT     2U
+#define KSHIM_G5_TLMM_MUX_WIDTH     4U
+#define KSHIM_G5_TLMM_MUX_MASK      (((1U << KSHIM_G5_TLMM_MUX_WIDTH) - 1U)                                      << KSHIM_G5_TLMM_MUX_SHIFT)
+#define KSHIM_G5_TLMM_MUX_GPIO      0U
 #define KSHIM_G5_TLMM_DRV_SHIFT     6U        /* drive strength                 */
 #define KSHIM_G5_TLMM_OE_BIT        9U        /* output enable                  */
 #define KSHIM_G5_TLMM_EGPIO_PRESENT 11U
