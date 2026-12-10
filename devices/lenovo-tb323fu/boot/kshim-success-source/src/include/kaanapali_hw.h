@@ -172,9 +172,20 @@ static inline uintptr_t kshim_g5_tlmm_io(uint32_t pin)
 #define KSHIM_G5_SE_RX_FIFO_STATUS   0x0804U   /* bits 4:0 = words in RX FIFO */
 #define KSHIM_G5_SE_FW_PROTOCOL_MSK  0xFF00U
 #define KSHIM_G5_SE_FW_PROTOCOL_SHFT 8U
-/* Everything 层6c reads has to fit the window the device tree declares; the
- * largest offset in the list is 0x804 and this board declares 0x4000. */
-#define KSHIM_G5_SE_OBS_HIGHEST_OFF  0x0804U
+/* The interface-control half of the same engine, from upstream qcom-geni-se.c.
+ * 层6d proved the SE's read-only status cell (0x64) does NOT follow
+ * SE_GENI_DMA_MODE_EN, so if the FIFO interface is switchable on this silicon
+ * the switch is here: SE_GENI_CLK_CTRL / SE_DMA_IF_EN / SE_FIFO_IF_DISABLE.
+ * The device tree hands this engine reg=<0x1a80000 0x4000>, which holds these
+ * offsets, while its wrapper (qcom,qupv3_4_geni_se@1ac0000) is only +0x2000
+ * and cannot -- which is why we read them from the SE window. */
+#define KSHIM_G5_SE_M_FW_REVISION      0x1000U
+#define KSHIM_G5_SE_CLK_CTRL           0x2000U
+#define KSHIM_G5_SE_DMA_IF_EN          0x2004U
+#define KSHIM_G5_SE_FIFO_IF_DISABLE    0x2008U
+/* Everything 层6c/6e reads has to fit the window the device tree declares; the
+ * largest offset in the list is 0x2008 and this board declares 0x4000. */
+#define KSHIM_G5_SE_OBS_HIGHEST_OFF  0x2008U
 
 static inline uint32_t kshim_g5_gcc_vote_mask(uint32_t bit)
 {

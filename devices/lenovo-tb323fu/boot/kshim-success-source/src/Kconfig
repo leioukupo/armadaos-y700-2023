@@ -245,7 +245,10 @@ menu "Touch input"
           decides the register family), clock/interface read-only state, whether
           DMA mode is already attached, whether either command engine is busy,
           and the FIFO and SPI-mode cells the panel round would otherwise have
-          to guess. Nothing is written to the engine, and the clock is released
+          to guess -- plus the interface-control cells 0x1000/0x2000/0x2004/0x2008,
+          where the writable FIFO-interface switch lives once the read-only
+          status cell turned out not to follow SE_GENI_DMA_MODE_EN. Nothing is
+          written to the engine, and the clock is released
           on every path including the ones where the reads were refused; a GENI
           block that its own status register does not report as powered is never
           read at all, because on this family a load from an ungated block can

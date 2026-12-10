@@ -239,6 +239,11 @@ SE_OBS_NAMES = {
     0x0068: "fw_rev", 0x0224: "spi_cpha", 0x0230: "spi_cpol", 0x0258: "dma_mode",
     0x0268: "spi_wlen", 0x0604: "m_cmd", 0x0610: "m_irq", 0x0634: "s_cmd",
     0x0640: "s_irq", 0x0800: "tx_fifo", 0x0804: "rx_fifo",
+    # 层6e: the interface-control cells (upstream qcom-geni-se.c). These live in
+    # the SE window: the device tree gives the SE 0x4000 bytes but its wrapper
+    # only 0x2000, which cannot hold 0x2000+.
+    0x1000: "m_fw_rev", 0x2000: "clk_ctrl", 0x2004: "dma_if_en",
+    0x2008: "fifo_if_dis",
 }
 SE_OBS_FLAGS = ["clock_claimed_by_us", "branch_running_at_read", "no_reads", "bad_se"]
 # GENI_FW_REVISION_RO bits 15:8 = the protocol this SE's microcode is loaded
@@ -249,7 +254,10 @@ SE_PROTOCOLS = {0: "none", 1: "SPI", 2: "UART", 3: "I2C", 4: "I3C",
 
 
 def decode_se_obs():
-    blob = read_property("kshim,se-obs-v1")
+    for prop in ("kshim,se-obs-v2", "kshim,se-obs-v1"):
+        blob = read_property(prop)
+        if blob is not None:
+            break
     if blob is None:
         return None
     if len(blob) < 8 * 4:
@@ -263,7 +271,7 @@ def decode_se_obs():
     cells = struct.unpack(">%dI" % (8 + 2 * count), blob[:need])
     entries = [{"offset": cells[8 + 2 * i], "value": cells[9 + 2 * i],
                 "name": SE_OBS_NAMES.get(cells[8 + 2 * i], "?")} for i in range(count)]
-    return {"present": True, "version": head[0], "flags": head[1],
+    return {"present": True, "record": prop, "version": head[0], "flags": head[1],
             "flag_names": [n for i, n in enumerate(SE_OBS_FLAGS) if head[1] & (1 << i)],
             "se_base": (head[2] << 32) | head[3],
             "polls_at_ack": head[4], "polls_at_release": head[5],
@@ -508,6 +516,13 @@ def main():
                 note = "  %s" % ("DMA mode is ON -- upstream geni_se_io_set_mode() "
                                  "clears this bit before any FIFO/PIO transfer"
                                  if entry["value"] & 1 else "FIFO/PIO mode selected")
+            elif entry["offset"] == 0x2008:
+                note = "  %s" % ("this is the WRITABLE FIFO-interface switch, and it is "
+                                 "holding the FIFOs off" if entry["value"] & 1 else
+                                 "FIFO interface enabled here")
+            elif entry["offset"] == 0x2004:
+                note = "  %s" % ("DMA interface enabled" if entry["value"] & 1 else
+                                 "DMA interface off")
             elif entry["offset"] == 0x64:
                 note = "  %s" % ("FIFO_IF_DISABLE set -- expected while DMA mode is on"
                                  if entry["value"] & 1 else "FIFO interface enabled")

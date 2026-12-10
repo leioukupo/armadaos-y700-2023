@@ -26,7 +26,8 @@
 #include <tb323fu_se_clock.h>
 #include <touch_nvt.h>
 
-#define KSHIM_SE_OBS_COUNT 15U
+/* 15 protocol/sequencer cells (层6c) + 4 interface-control cells (层6e). */
+#define KSHIM_SE_OBS_COUNT 19U
 
 typedef struct {
     bool attempted;            /* the engine really was read                    */
@@ -52,7 +53,7 @@ int kshim_se_observe(kshim_se_clock_reader read, kshim_se_clock_writer write,
 void kshim_se_observe_record(const kshim_se_observe_t *obs);
 int kshim_se_observe_snapshot(kshim_se_observe_t *obs);
 void kshim_se_observe_report(const kshim_se_observe_t *obs);
-/* Publishes /chosen:kshim,se-obs-v<version> (38 cells). */
+/* Publishes /chosen:kshim,se-obs-v<version> (46 cells at v2, 38 at v1). */
 int kshim_se_observe_export(void *fdt);
 
 /* flags cell, bit order frozen. */
@@ -61,4 +62,6 @@ int kshim_se_observe_export(void *fdt);
 #define KSHIM_SE_OBS_FLAG_NO_READS       (1U << 2)
 #define KSHIM_SE_OBS_FLAG_BAD_SE         (1U << 3)
 
-#define KSHIM_SE_OBS_EXPORT_VERSION 1U
+/* v1 published 15 entries; v2 appends 4 more at the end of the pair list, so a
+ * v1 decoder still reads the leading cells of a v2 record. */
+#define KSHIM_SE_OBS_EXPORT_VERSION 2U

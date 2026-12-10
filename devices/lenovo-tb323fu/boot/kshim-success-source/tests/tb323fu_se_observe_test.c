@@ -42,6 +42,8 @@ static const uint32_t Offsets[KSHIM_SE_OBS_COUNT] = {
     KSHIM_G5_SE_SPI_CPOL, KSHIM_G5_SE_DMA_MODE_EN, KSHIM_G5_SE_SPI_WORD_LEN,
     KSHIM_G5_SE_M_CMD_CTRL, KSHIM_G5_SE_M_IRQ_STATUS, KSHIM_G5_SE_S_CMD_CTRL,
     KSHIM_G5_SE_S_IRQ_STATUS, KSHIM_G5_SE_TX_FIFO_STATUS, KSHIM_G5_SE_RX_FIFO_STATUS,
+    KSHIM_G5_SE_M_FW_REVISION, KSHIM_G5_SE_CLK_CTRL, KSHIM_G5_SE_DMA_IF_EN,
+    KSHIM_G5_SE_FIFO_IF_DISABLE,
 };
 
 static uint32_t FakeVote, FakeHalt, FakeRcg;
@@ -232,9 +234,10 @@ static void test_export_round_trip(void)
     assert(kshim_se_observe_export(handoff) == 0);
     int chosen = fdt_path_offset(handoff, "/chosen");
     int length = 0;
-    const fdt32_t *cells = fdt_getprop(handoff, chosen, "kshim,se-obs-v1", &length);
-    assert(cells && length == 38 * 4);
+    const fdt32_t *cells = fdt_getprop(handoff, chosen, "kshim,se-obs-v2", &length);
+    assert(cells && length == 46 * 4);
     assert(fdt32_to_cpu(cells[0]) == KSHIM_SE_OBS_EXPORT_VERSION);
+    assert(fdt32_to_cpu(cells[0]) == 2U);
     assert(fdt32_to_cpu(cells[1]) == (KSHIM_SE_OBS_FLAG_CLAIMED |
                                       KSHIM_SE_OBS_FLAG_BRANCH_RUNNING));
     assert(fdt32_to_cpu(cells[2]) == 0U && fdt32_to_cpu(cells[3]) == 0x01A80000U);
@@ -246,6 +249,13 @@ static void test_export_round_trip(void)
     assert(fdt32_to_cpu(cells[8 + 2 * 4]) == KSHIM_G5_SE_FW_REVISION_RO);
     assert(fdt32_to_cpu(cells[9 + 2 * 4]) == (0xAA000000U + KSHIM_G5_SE_FW_REVISION_RO));
     assert(fdt32_to_cpu(cells[8 + 2 * 14]) == KSHIM_G5_SE_RX_FIFO_STATUS);
+    /* 层6e appends the interface-control cells; 0x2008 is the one that decides
+     * whether the panel round can use the FIFOs at all. */
+    assert(fdt32_to_cpu(cells[8 + 2 * 15]) == KSHIM_G5_SE_M_FW_REVISION);
+    assert(fdt32_to_cpu(cells[8 + 2 * 16]) == KSHIM_G5_SE_CLK_CTRL);
+    assert(fdt32_to_cpu(cells[8 + 2 * 17]) == KSHIM_G5_SE_DMA_IF_EN);
+    assert(fdt32_to_cpu(cells[8 + 2 * 18]) == KSHIM_G5_SE_FIFO_IF_DISABLE);
+    assert(fdt32_to_cpu(cells[9 + 2 * 18]) == (0xAA000000U + KSHIM_G5_SE_FIFO_IF_DISABLE));
     kshim_se_observe_report(&obs);
 }
 

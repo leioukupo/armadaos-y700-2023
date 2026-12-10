@@ -33,6 +33,12 @@ static const struct {
     { KSHIM_G5_SE_S_IRQ_STATUS,   "s_irq"     },
     { KSHIM_G5_SE_TX_FIFO_STATUS, "tx_fifo"   },
     { KSHIM_G5_SE_RX_FIFO_STATUS, "rx_fifo"   },
+    /* 层6e: the interface-control half. 0x2008 is the one that decides whether
+     * the panel round can use the FIFOs at all. */
+    { KSHIM_G5_SE_M_FW_REVISION,    "m_fw_rev"    },
+    { KSHIM_G5_SE_CLK_CTRL,         "clk_ctrl"    },
+    { KSHIM_G5_SE_DMA_IF_EN,        "dma_if_en"   },
+    { KSHIM_G5_SE_FIFO_IF_DISABLE,  "fifo_if_dis" },
 };
 
 static kshim_se_observe_t SeObsState;
