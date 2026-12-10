@@ -212,6 +212,24 @@ menu "Touch input"
           back. A lane whose cell no longer matches what this same boot measured
           is refused without being touched, and a read-back that disagrees is
           reported instead of hidden. Publishes /chosen:kshim,nvt-mux-v1.
+
+    config KSHIM_TB323FU_SE_CLOCK_PROBE
+        bool "Novatek: claim the serial-engine clock branch and put it back"
+        depends on KSHIM_TB323FU_NVT_MUX_PROBE
+        default n
+        help
+          Round 6b, the first write to this board's global clock controller: set
+          the wrap4 serial-engine-0 bit in the shared vote register, read it
+          back, watch the branch's own status register for the same bit, then
+          write back the value this boot found and watch that bit go away. The
+          read round showed the branch off, so the round that drives the bus has
+          to clock it; before doing that for real this proves the cell answers
+          and that we can undo it. A branch this boot already found enabled, and
+          a snapshot that no longer matches the transcribed register table, are
+          both refused without a single write. The restore runs whether or not
+          the branch ever answers. Publishes /chosen:kshim,se-clk-v1, beside a
+          second read of every snapshot cell (/chosen:kshim,nvt-mmio-post-v1)
+          so "nothing was left behind" is proved by an independent read.
 endmenu
 
 menu "Multicore"

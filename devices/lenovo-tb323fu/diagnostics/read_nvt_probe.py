@@ -102,16 +102,19 @@ MMIO_SLOTS = ["rst", "int", "miso", "mosi", "clk", "cs"]
 MMIO_MASK = 0x100000  # the shared wrap4 vote register bit layout
 
 
-def decode_mmio():
-    blob = read_property("kshim,nvt-mmio-v1")
+def decode_mmio(prop="kshim,nvt-mmio-v1"):
+    blob = read_property(prop)
     if blob is None:
         return None
     if len(blob) < 41 * 4:
         return {"present": False, "reason": "%d bytes, expected 164" % len(blob)}
     cells = struct.unpack(">41I", blob[:164])
-    out = {"present": True, "version": cells[0], "read_mask": cells[1], "pins": [],
-           "gcc": {}}
+    out = {"present": True, "record": prop, "version": cells[0], "read_mask": cells[1],
+           "pins": [], "gcc": {}, "flat": []}
     at = 2
+    flat = out["flat"]
+    flat.append(("version", cells[0]))
+    flat.append(("read_mask", cells[1]))
     for index, label in enumerate(MMIO_SLOTS):
         ctl_addr = (cells[at] << 32) | cells[at + 1]
         entry = {"slot": label, "read": bool(cells[1] & (1 << index)), "pin": cells[at + 2],
@@ -130,9 +133,15 @@ def decode_mmio():
             entry["drive_bits_6_8"] = (entry["ctl"] >> 6) & 7
             entry["egpio_present"] = (entry["ctl"] >> 11) & 1
         out["pins"].append(entry)
+        flat.append(("%s.ctl_addr" % label, ctl_addr))
+        flat.append(("%s.pin" % label, cells[at + 2]))
+        flat.append(("%s.CTL" % label, cells[at + 3]))
+        flat.append(("%s.IO" % label, cells[at + 4]))
         at += 5
     for key in ("vote", "halt", "rcg"):
         out["gcc"][key] = {"addr": (cells[at] << 32) | cells[at + 1], "value": cells[at + 2]}
+        flat.append(("%s.addr" % key, (cells[at] << 32) | cells[at + 1]))
+        flat.append(("%s.value" % key, cells[at + 2]))
         at += 3
     votes = out["gcc"]["vote"]["value"]
     out["gcc"]["vote_bits"] = {"wrap4_core": bool(votes & (1 << 24)),
@@ -169,6 +178,48 @@ def decode_mux():
         })
         at += 6
     return out
+
+
+# --- 层6b: 时钟认领与释放（kshim,se-clk-v1）--------------------------
+# Cell order mirrors kshim_se_clock_export() in src/dt/tb323fu_se_clock.c:
+#   version, flags, bit, polls,
+#   vote_addr HI/LO, vote before/asked/read-back,
+#   halt_addr HI/LO, halt at-enable/seen(OR of every read)/after-restore,
+#   rcg before, rcg after.
+SE_CLK_FLAGS = ["already_on", "enabled_ack", "ack_cleared", "restored_ok",
+                "vote_mismatch", "bad_addr"]
+
+
+def decode_se_clock():
+    blob = read_property("kshim,se-clk-v1")
+    if blob is None:
+        return None
+    if len(blob) < 16 * 4:
+        return {"present": False, "reason": "%d bytes, expected 64" % len(blob)}
+    cells = struct.unpack(">16I", blob[:64])
+    return {"present": True, "version": cells[0], "flags": cells[1],
+            "flag_names": [n for i, n in enumerate(SE_CLK_FLAGS) if cells[1] & (1 << i)],
+            "bit": cells[2], "polls": cells[3],
+            "vote_addr": (cells[4] << 32) | cells[5],
+            "vote_before": cells[6], "vote_asked": cells[7], "vote_after": cells[8],
+            "halt_addr": (cells[9] << 32) | cells[10],
+            "halt_at_enable": cells[11], "halt_seen": cells[12],
+            "halt_after_restore": cells[13],
+            "rcg_before": cells[14], "rcg_after": cells[15],
+            "already_on": bool(cells[1] & 1), "enabled_ack": bool(cells[1] & 2),
+            "ack_cleared": bool(cells[1] & 4), "restored_ok": bool(cells[1] & 8),
+            "vote_mismatch": bool(cells[1] & 16), "bad_addr": bool(cells[1] & 32),
+            "mask": (1 << cells[2]) if cells[2] < 32 else 0}
+
+
+def mmio_diff(pre, post):
+    """Which cells the write rounds left changed -- from two independent reads."""
+    if not pre or not pre.get("present") or not post or not post.get("present"):
+        return None
+    if len(pre["flat"]) != len(post["flat"]):
+        return None
+    return [(name, before, after) for (name, before), (_, after)
+            in zip(pre["flat"], post["flat"]) if before != after]
 
 
 def decode():
@@ -212,6 +263,13 @@ def main():
     ap.add_argument("--json", action="store_true", help="machine-readable output")
     args = ap.parse_args()
     result = decode()
+    mmio = decode_mmio()
+    mmio_post = decode_mmio("kshim,nvt-mmio-post-v1")
+    mux = decode_mux()
+    se_clock = decode_se_clock()
+    result["mmio"], result["mmio_post"] = mmio, mmio_post
+    result["mux"], result["se_clock"] = mux, se_clock
+    result["left_behind"] = mmio_diff(mmio, mmio_post)
     if args.json:
         print(json.dumps(result, indent=2, ensure_ascii=False))
         return 0 if result["present"] else 1
@@ -251,7 +309,6 @@ def main():
     for index, label in sorted((result.get("clock_labels") or {}).items()):
         print("    clock %s -> %s" % (index, label))
 
-    mmio = decode_mmio()
     if mmio is None:
         line("MMIO snapshot", "absent (this runtime predates R1c)")
     elif not mmio.get("present", True):
@@ -279,7 +336,6 @@ def main():
                  mmio["gcc"]["rcg"]["addr"], mmio["gcc"]["rcg"]["value"]))
         print("  (nothing above was written; these are loads only)")
 
-    mux = decode_mux()
     if mux is None:
         line("mux probe", "absent (this runtime predates 层6a)")
     elif not mux.get("present", True):
@@ -298,6 +354,51 @@ def main():
             print("  %-4s gpio%-3s CTL %#010x  asked=%08x read-back=%08x restored=%08x  [%s]"
                   % (lane["lane"], lane["pin"], lane["ctl_addr"], lane["asked"],
                      lane["read_back"], lane["restored"], tag))
+
+    if se_clock is None:
+        line("clock probe", "absent (this runtime predates 层6b)")
+    elif not se_clock.get("present", True):
+        line("clock probe", "malformed: %s" % se_clock["reason"])
+    else:
+        mask = se_clock["mask"]
+        rcg_addr = (mmio["gcc"]["rcg"]["addr"] if mmio and mmio.get("present") else 0)
+        print("\nSerial-engine clock claim and release (层6b): bit=%u (mask %#x) polls=%u flags=%s"
+              % (se_clock["bit"], mask, se_clock["polls"],
+                 ",".join(se_clock["flag_names"]) or "none"))
+        print("  GCC vote %#010x  before=%08x asked=%08x read-back=%08x  [%s]"
+              % (se_clock["vote_addr"], se_clock["vote_before"], se_clock["vote_asked"],
+                 se_clock["vote_after"],
+                 "the set took" if se_clock["vote_after"] == se_clock["vote_asked"]
+                 else "THE VOTE READ-BACK DISAGREES"))
+        print("  branch halt %#010x  at-enable=%08x seen=%08x after-restore=%08x  [%s]"
+              % (se_clock["halt_addr"], se_clock["halt_at_enable"], se_clock["halt_seen"],
+                 se_clock["halt_after_restore"],
+                 "the branch answered at its own bit and went back down"
+                 if se_clock["enabled_ack"] and se_clock["ack_cleared"] else
+                 ("never answered (parent rcg halted?); it was still released"
+                  if se_clock["ack_cleared"] else "READ THIS: the status bit is still up")))
+        print("  parent rcg %#010x  %08x -> %08x  (never written by this round)"
+              % (rcg_addr, se_clock["rcg_before"], se_clock["rcg_after"]))
+        print("  left behind: %s" % ("nothing, the vote register reads as it did before"
+                                     if se_clock["restored_ok"] else
+                                     "THE VOTE REGISTER DID NOT GO BACK"))
+
+    if mmio_post is None:
+        line("post re-read", "absent (this runtime predates 层6b)")
+    elif not mmio_post.get("present", True):
+        line("post re-read", "malformed: %s" % mmio_post["reason"])
+    else:
+        changed = mmio_diff(mmio, mmio_post)
+        if changed is None:
+            line("post re-read", "cannot compare (the pre-write snapshot is absent)")
+        elif not changed:
+            line("post re-read", "every snapshot cell reads exactly as it did before "
+                                 "the write rounds ran")
+        else:
+            print("\nPost-write re-read found %d cell(s) that changed and stayed changed:"
+                  % len(changed))
+            for name, before, after in changed:
+                print("  %-16s %#010x -> %#010x" % (name, before, after))
     return 0
 
 

@@ -11,6 +11,7 @@
 #include <boot_metrics.h>
 #include <boot_witness.h>
 #if defined(CONFIG_KSHIM_TOUCH_NVT_SPI) && CONFIG_KSHIM_TOUCH_NVT_SPI
+#include <tb323fu_se_clock.h>
 #include <tb323fu_se_mux.h>
 #include <touch_nvt.h>
 #endif
@@ -1514,6 +1515,13 @@ int kshim_main(
                         /* Round 6a: what the poke-and-restore actually saw, in
                          * before/asked/read-back/restored form. */
                         (void)kshim_se_mux_export(blob);
+#endif
+#if defined(CONFIG_KSHIM_TB323FU_SE_CLOCK_PROBE) && CONFIG_KSHIM_TB323FU_SE_CLOCK_PROBE
+                        /* Round 6b: the clock claim, and then a second read of
+                         * every snapshot cell. The decoder diffs the two reads;
+                         * an absent post record means an older runtime. */
+                        (void)kshim_se_clock_export(blob);
+                        (void)kshim_nvt_mmio_export_post(blob);
 #endif
 #endif
 #endif

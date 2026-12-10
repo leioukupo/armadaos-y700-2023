@@ -177,6 +177,21 @@ int kshim_nvt_mmio_export(void *fdt);
 
 #define KSHIM_NVT_MMIO_EXPORT_VERSION 1U
 
+/* --- 层6b: the same cells read a second time --------------------------
+ * A round that promises "then I put it back" should not grade its own
+ * homework. The write rounds are followed by one more collection with the
+ * same reader and the same cell list, published beside the original as
+ * kshim,nvt-mmio-post-v1; the comparison is then two records taken at two
+ * different moments, not one structure's bookkeeping about itself.
+ */
+void kshim_nvt_mmio_record_post(const struct kshim_nvt_mmio *snapshot);
+/* -ENODATA when no post-read was taken, so the decoder can tell the
+ * "predates 层6b" case from the "identical" case. */
+int kshim_nvt_mmio_post_snapshot(struct kshim_nvt_mmio *out);
+void kshim_nvt_mmio_report_post(const struct kshim_nvt_mmio *snapshot);
+/* Same frozen layout as kshim_nvt_mmio_export(), different property name. */
+int kshim_nvt_mmio_export_post(void *fdt);
+
 /* Called from the round-one probe with whatever the parser produced. */
 void kshim_nvt_record(const struct kshim_nvt_board *board, int status);
 

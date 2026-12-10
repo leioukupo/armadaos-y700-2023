@@ -438,6 +438,14 @@ void kshim_nvt_mmio_record(const struct kshim_nvt_mmio *snapshot)
     NvtMmio = *snapshot;
 }
 
+static struct kshim_nvt_mmio NvtMmioPost;
+
+void kshim_nvt_mmio_record_post(const struct kshim_nvt_mmio *snapshot)
+{
+    if (!snapshot) return;
+    NvtMmioPost = *snapshot;
+}
+
 int kshim_nvt_mmio_snapshot(struct kshim_nvt_mmio *out)
 {
     if (!NvtMmio.collected) return -ENODATA;
@@ -445,27 +453,36 @@ int kshim_nvt_mmio_snapshot(struct kshim_nvt_mmio *out)
     return 0;
 }
 
-void kshim_nvt_mmio_report(const struct kshim_nvt_mmio *m)
+int kshim_nvt_mmio_post_snapshot(struct kshim_nvt_mmio *out)
+{
+    if (!NvtMmioPost.collected) return -ENODATA;
+    if (out) *out = NvtMmioPost;
+    return 0;
+}
+
+static void mmio_print(const char *tag, const struct kshim_nvt_mmio *m)
 {
     static const char *const slot_name[KSHIM_NVT_PIN_SLOT_COUNT] = {
         "rst", "int", "miso", "mosi", "clk", "cs",
     };
     if (!m) return;
-    printf("nvt mmio mask=%x\n", m->read_mask);
+    printf("%s mask=%x\n", tag, m->read_mask);
     for (unsigned i = 0; i < KSHIM_NVT_PIN_SLOT_COUNT; ++i)
         if (m->read_mask & (1U << i))
-            printf("nvt mmio %s p%u ctl=%lx:%08x io=%08x\n", slot_name[i], m->pin[i],
+            printf("%s %s p%u ctl=%lx:%08x io=%08x\n", tag, slot_name[i], m->pin[i],
                    (unsigned long)m->ctl_addr[i], m->ctl[i], m->io[i]);
-    printf("nvt mmio vote=%lx:%08x halt=%lx:%08x\n", (unsigned long)m->gcc_vote_addr,
+    printf("%s vote=%lx:%08x halt=%lx:%08x\n", tag, (unsigned long)m->gcc_vote_addr,
            m->gcc_vote, (unsigned long)m->gcc_halt_addr, m->gcc_halt);
-    printf("nvt mmio rcg=%lx:%08x\n", (unsigned long)m->gcc_rcg_addr, m->gcc_rcg);
+    printf("%s rcg=%lx:%08x\n", tag, (unsigned long)m->gcc_rcg_addr, m->gcc_rcg);
 }
+
+void kshim_nvt_mmio_report(const struct kshim_nvt_mmio *m) { mmio_print("nvt mmio", m); }
 
 #define KSHIM_NVT_MMIO_CELLS (2U + KSHIM_NVT_PIN_SLOT_COUNT * 5U + 9U)
 
-int kshim_nvt_mmio_export(void *fdt)
+static int mmio_export(void *fdt, const struct kshim_nvt_mmio *m, const char *name)
 {
-    if (!NvtMmio.collected) return -ENODATA;
+    if (!m || !m->collected) return -ENODATA;
     int chosen = fdt_path_offset(fdt, "/chosen");
     if (chosen < 0) return chosen;
 
@@ -478,23 +495,38 @@ int kshim_nvt_mmio_export(void *fdt)
     fdt32_t record[KSHIM_NVT_MMIO_CELLS];
     unsigned at = 0;
     record[at++] = cpu_to_fdt32(KSHIM_NVT_MMIO_EXPORT_VERSION);
-    record[at++] = cpu_to_fdt32(NvtMmio.read_mask);
+    record[at++] = cpu_to_fdt32(m->read_mask);
     for (unsigned i = 0; i < KSHIM_NVT_PIN_SLOT_COUNT; ++i) {
-        record[at++] = cpu_to_fdt32(hi32(NvtMmio.ctl_addr[i]));
-        record[at++] = cpu_to_fdt32(lo32(NvtMmio.ctl_addr[i]));
-        record[at++] = cpu_to_fdt32(NvtMmio.pin[i]);
-        record[at++] = cpu_to_fdt32(NvtMmio.ctl[i]);
-        record[at++] = cpu_to_fdt32(NvtMmio.io[i]);
+        record[at++] = cpu_to_fdt32(hi32(m->ctl_addr[i]));
+        record[at++] = cpu_to_fdt32(lo32(m->ctl_addr[i]));
+        record[at++] = cpu_to_fdt32(m->pin[i]);
+        record[at++] = cpu_to_fdt32(m->ctl[i]);
+        record[at++] = cpu_to_fdt32(m->io[i]);
     }
-    record[at++] = cpu_to_fdt32(hi32(NvtMmio.gcc_vote_addr));
-    record[at++] = cpu_to_fdt32(lo32(NvtMmio.gcc_vote_addr));
-    record[at++] = cpu_to_fdt32(NvtMmio.gcc_vote);
-    record[at++] = cpu_to_fdt32(hi32(NvtMmio.gcc_halt_addr));
-    record[at++] = cpu_to_fdt32(lo32(NvtMmio.gcc_halt_addr));
-    record[at++] = cpu_to_fdt32(NvtMmio.gcc_halt);
-    record[at++] = cpu_to_fdt32(hi32(NvtMmio.gcc_rcg_addr));
-    record[at++] = cpu_to_fdt32(lo32(NvtMmio.gcc_rcg_addr));
-    record[at++] = cpu_to_fdt32(NvtMmio.gcc_rcg);
+    record[at++] = cpu_to_fdt32(hi32(m->gcc_vote_addr));
+    record[at++] = cpu_to_fdt32(lo32(m->gcc_vote_addr));
+    record[at++] = cpu_to_fdt32(m->gcc_vote);
+    record[at++] = cpu_to_fdt32(hi32(m->gcc_halt_addr));
+    record[at++] = cpu_to_fdt32(lo32(m->gcc_halt_addr));
+    record[at++] = cpu_to_fdt32(m->gcc_halt);
+    record[at++] = cpu_to_fdt32(hi32(m->gcc_rcg_addr));
+    record[at++] = cpu_to_fdt32(lo32(m->gcc_rcg_addr));
+    record[at++] = cpu_to_fdt32(m->gcc_rcg);
     if (at != KSHIM_NVT_MMIO_CELLS) return -EINVAL;
-    return fdt_setprop(fdt, chosen, "kshim,nvt-mmio-v1", record, sizeof(record));
+    return fdt_setprop(fdt, chosen, name, record, sizeof(record));
+}
+
+int kshim_nvt_mmio_export(void *fdt)
+{
+    return mmio_export(fdt, &NvtMmio, "kshim,nvt-mmio-v1");
+}
+
+void kshim_nvt_mmio_report_post(const struct kshim_nvt_mmio *m)
+{
+    mmio_print("nvt mmio post", m);
+}
+
+int kshim_nvt_mmio_export_post(void *fdt)
+{
+    return mmio_export(fdt, &NvtMmioPost, "kshim,nvt-mmio-post-v1");
 }

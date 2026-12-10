@@ -1,0 +1,265 @@
+/* SPDX-License-Identifier: MIT */
+/*
+ * The clock round is written against a register map transcribed from another
+ * source tree, so the tests hold the promise rather than the numbers: the
+ * launcher may set one bit in one cell, it must report whether the branch
+ * answered, and whatever happened the cell has to end up holding the value it
+ * was found with. A fake that reacts like a clock branch -- the status bit
+ * follows the vote, but only after a delay -- is what makes the "and then we
+ * turned it back off" half of that promise testable without hardware.
+ */
+#include <kaanapali_hw.h>
+#include <libfdt.h>
+#include <tb323fu_se_clock.h>
+#include <touch_nvt.h>
+
+#include <assert.h>
+#include <errno.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#define SE0_MASK  (1U << KSHIM_G5_GCC_WRAP4_S0_BIT)
+#define VOTE_AT   (KSHIM_G5_GCC_BASE + KSHIM_G5_GCC_WRAP4_VOTE_REG)
+#define HALT_AT   (KSHIM_G5_GCC_BASE + KSHIM_G5_GCC_WRAP4_S0_HALT)
+#define RCG_AT    (KSHIM_G5_GCC_BASE + KSHIM_G5_GCC_WRAP4_S0_RCG)
+/* What round five actually read on hardware: halt shape with the branch off,
+ * rcg halted with TCXO selected. */
+#define REAL_HALT 0x88004000U
+#define REAL_RCG  0x80000000U
+
+static uint32_t FakeVote, FakeHalt, FakeRcg;
+static unsigned FakeWrites, FakeDrops, FakePauses;
+static unsigned FakeAckAfter, FakeClearAfter;   /* polls the fake hardware takes */
+static unsigned FakeSetAt, FakeClearedAt;       /* poll count when vote went on/off */
+
+static void hardware_update(void)
+{
+    if (FakeVote & SE0_MASK) {
+        if (FakePauses >= FakeSetAt + FakeAckAfter) FakeHalt |= SE0_MASK;
+    } else {
+        if (FakePauses >= FakeClearedAt + FakeClearAfter) FakeHalt &= ~SE0_MASK;
+    }
+}
+
+static uint32_t fake_read(uint64_t address, void *context)
+{
+    (void)context;
+    if (address == VOTE_AT) return FakeVote;
+    if (address == HALT_AT) return FakeHalt;
+    if (address == RCG_AT) return FakeRcg;
+    return 0U;      /* an unmapped cell, as a bus fault would present it */
+}
+
+static void fake_write(uint64_t address, uint32_t value, void *context)
+{
+    (void)context;
+    ++FakeWrites;
+    if (address != VOTE_AT) return;      /* nothing else may be written at all */
+    if (FakeDrops) { --FakeDrops; return; }   /* a write that does not stick */
+    FakeVote = value;
+    if (value & SE0_MASK) FakeSetAt = FakePauses; else FakeClearedAt = FakePauses;
+    hardware_update();
+}
+
+static void fake_pause(void *context)
+{
+    (void)context;
+    ++FakePauses;
+    hardware_update();
+}
+
+/* A basis exactly like the one round five published on this board. */
+static void basis_reset(struct kshim_nvt_mmio *basis)
+{
+    memset(basis, 0, sizeof(*basis));
+    basis->collected = true;
+    basis->gcc_vote_addr = VOTE_AT;
+    basis->gcc_halt_addr = HALT_AT;
+    basis->gcc_rcg_addr = RCG_AT;
+    basis->gcc_vote = 0x00000000U;
+    basis->gcc_halt = REAL_HALT;
+    basis->gcc_rcg = REAL_RCG;
+}
+
+static void fake_reset(unsigned ack_after, unsigned clear_after)
+{
+    FakeVote = 0U; FakeHalt = REAL_HALT; FakeRcg = REAL_RCG;
+    FakeWrites = FakeDrops = FakePauses = 0U;
+    FakeSetAt = FakeClearedAt = 0U;
+    FakeAckAfter = ack_after; FakeClearAfter = clear_after;
+}
+
+static void test_claim_answers_and_is_released(void)
+{
+    fake_reset(1U, 0U);
+    struct kshim_nvt_mmio basis;
+    basis_reset(&basis);
+    kshim_se_clock_probe_t probe;
+    assert(kshim_se_clock_probe(fake_read, fake_write, fake_pause, NULL, &basis, &probe) == 0);
+    assert(probe.attempted && !probe.already_on && !probe.bad_addr);
+    assert(probe.enabled_ack && probe.ack_cleared && probe.restored_ok);
+    assert(!probe.vote_mismatch);
+    assert(probe.bit == KSHIM_G5_GCC_WRAP4_S0_BIT);
+    assert(probe.vote_addr == VOTE_AT && probe.halt_addr == HALT_AT && probe.rcg_addr == RCG_AT);
+    assert(probe.vote_before == 0U && probe.vote_asked == SE0_MASK && probe.vote_after == SE0_MASK);
+    /* The status bit is watched in the branch's own register, at our bit
+     * number -- not the classic "bit 31 is halted" reading. */
+    assert(probe.halt_at_enable == REAL_HALT);
+    assert(probe.halt_seen & SE0_MASK);
+    assert(probe.halt_after_restore == REAL_HALT);
+    /* The promise: one vote cell, one bit, and it is back where it was. */
+    assert(FakeVote == 0U && FakeHalt == REAL_HALT);
+    assert(FakeWrites == 2U);
+    /* We never touch the parent's register, so the rate stays as found. */
+    assert(probe.rcg_before == REAL_RCG && probe.rcg_after == REAL_RCG);
+}
+
+static void test_slow_ack_and_slow_release_still_finishes(void)
+{
+    fake_reset(5U, 3U);
+    struct kshim_nvt_mmio basis;
+    basis_reset(&basis);
+    kshim_se_clock_probe_t probe;
+    assert(kshim_se_clock_probe(fake_read, fake_write, fake_pause, NULL, &basis, &probe) == 0);
+    assert(probe.enabled_ack && probe.ack_cleared && probe.restored_ok);
+    assert(probe.polls >= 5U);
+    assert(FakeVote == 0U && FakeHalt == REAL_HALT);
+    assert(probe.polls <= 2U * KSHIM_SE_CLOCK_POLL_LIMIT);
+}
+
+static void test_branch_that_never_answers_is_still_released(void)
+{
+    /* The honest answer on this board may be "the branch alone never comes up,
+     * because its parent rcg is halted". That must not change what we leave
+     * behind, and it must not turn into an unbounded wait. */
+    fake_reset(9999U, 0U);
+    struct kshim_nvt_mmio basis;
+    basis_reset(&basis);
+    kshim_se_clock_probe_t probe;
+    assert(kshim_se_clock_probe(fake_read, fake_write, fake_pause, NULL, &basis, &probe) == 0);
+    assert(probe.attempted && !probe.enabled_ack);
+    assert(probe.ack_cleared && probe.restored_ok);
+    assert(probe.polls == KSHIM_SE_CLOCK_POLL_LIMIT);
+    assert(!(probe.halt_seen & SE0_MASK));
+    assert(FakeVote == 0U && FakeHalt == REAL_HALT && FakeRcg == REAL_RCG);
+    assert(FakeWrites == 2U);
+}
+
+static void test_already_claimed_branch_is_never_written(void)
+{
+    /* A set bit means somebody else votes for this clock. Pulling it out from
+     * under them is not ours to do, so the whole round becomes a report. */
+    fake_reset(1U, 0U);
+    FakeVote = SE0_MASK; FakeHalt = REAL_HALT | SE0_MASK;
+    struct kshim_nvt_mmio basis;
+    basis_reset(&basis);
+    basis.gcc_vote = SE0_MASK;
+    basis.gcc_halt = REAL_HALT | SE0_MASK;
+    kshim_se_clock_probe_t probe;
+    assert(kshim_se_clock_probe(fake_read, fake_write, fake_pause, NULL, &basis, &probe) == 0);
+    assert(probe.attempted && probe.already_on && probe.restored_ok);
+    assert(!probe.enabled_ack && !probe.vote_mismatch);
+    assert(probe.polls == 0U);
+    assert(FakeWrites == 0U);
+    assert(FakeVote == SE0_MASK && FakeHalt == (REAL_HALT | SE0_MASK));
+}
+
+static void test_snapshot_out_of_the_table_is_refused(void)
+{
+    /* If the read round's addresses are not the ones this round was written
+     * against, the transcription moved; the values are then about a different
+     * block and no write is allowed. */
+    fake_reset(1U, 0U);
+    struct kshim_nvt_mmio basis;
+    basis_reset(&basis);
+    basis.gcc_vote_addr = VOTE_AT - 0x100000U;   /* the firmware-tree trap */
+    kshim_se_clock_probe_t probe;
+    assert(kshim_se_clock_probe(fake_read, fake_write, fake_pause, NULL, &basis, &probe) == 0);
+    assert(probe.attempted && probe.bad_addr && probe.restored_ok);
+    assert(!probe.enabled_ack && !probe.already_on);
+    assert(FakeWrites == 0U && FakeVote == 0U && FakeHalt == REAL_HALT);
+}
+
+static void test_no_measurement_means_no_writes(void)
+{
+    fake_reset(1U, 0U);
+    kshim_se_clock_probe_t probe;
+    assert(kshim_se_clock_probe(fake_read, fake_write, fake_pause, NULL, NULL, &probe) == 0);
+    assert(!probe.attempted);
+    assert(FakeWrites == 0U && FakeVote == 0U);
+    assert(kshim_se_clock_probe(fake_read, fake_write, NULL, NULL, NULL, NULL) == -EINVAL);
+}
+
+static void test_write_that_does_not_take_is_reported(void)
+{
+    fake_reset(0U, 0U);
+    FakeDrops = 1;                     /* the enable write is swallowed */
+    struct kshim_nvt_mmio basis;
+    basis_reset(&basis);
+    kshim_se_clock_probe_t probe;
+    assert(kshim_se_clock_probe(fake_read, fake_write, fake_pause, NULL, &basis, &probe) == 0);
+    assert(probe.vote_mismatch && !probe.enabled_ack);
+    assert(probe.vote_after == 0U);
+    /* The restore is still issued and the cell still ends where it began. */
+    assert(probe.ack_cleared && probe.restored_ok);
+    assert(FakeWrites == 2U && FakeVote == 0U && FakeHalt == REAL_HALT);
+}
+
+static void test_export_round_trip(void)
+{
+    static uint8_t handoff[8192];
+    fake_reset(1U, 0U);
+    struct kshim_nvt_mmio basis;
+    basis_reset(&basis);
+    kshim_se_clock_probe_t probe, again;
+    assert(kshim_se_clock_snapshot(&again) == -ENODATA);
+    assert(kshim_se_clock_export(handoff) == -ENODATA);
+
+    assert(kshim_se_clock_probe(fake_read, fake_write, fake_pause, NULL, &basis, &probe) == 0);
+    kshim_se_clock_record(&probe);
+    assert(kshim_se_clock_snapshot(&again) == 0);
+    assert(again.vote_asked == SE0_MASK);
+
+    assert(fdt_create_empty_tree(handoff, 8192) == 0);
+    assert(fdt_add_subnode(handoff, 0, "chosen") >= 0);
+    assert(kshim_se_clock_export(handoff) == 0);
+    int chosen = fdt_path_offset(handoff, "/chosen");
+    int length = 0;
+    const fdt32_t *cells = fdt_getprop(handoff, chosen, "kshim,se-clk-v1", &length);
+    assert(cells && length == 16 * 4);
+    assert(fdt32_to_cpu(cells[0]) == KSHIM_SE_CLOCK_EXPORT_VERSION);
+    assert(fdt32_to_cpu(cells[1]) == (KSHIM_SE_CLOCK_FLAG_ENABLED_ACK |
+                                      KSHIM_SE_CLOCK_FLAG_ACK_CLEARED |
+                                      KSHIM_SE_CLOCK_FLAG_RESTORED_OK));
+    assert(fdt32_to_cpu(cells[2]) == 26U);
+    assert(fdt32_to_cpu(cells[3]) > 0U);                    /* polls */
+    assert(fdt32_to_cpu(cells[4]) == 0U);                   /* vote addr HI */
+    assert(fdt32_to_cpu(cells[5]) == 0x00152018U);
+    assert(fdt32_to_cpu(cells[6]) == 0x00000000U);          /* before */
+    assert(fdt32_to_cpu(cells[7]) == 0x04000000U);          /* asked  */
+    assert(fdt32_to_cpu(cells[8]) == 0x04000000U);          /* read back */
+    assert(fdt32_to_cpu(cells[10]) == 0x001A9004U);         /* halt addr */
+    assert(fdt32_to_cpu(cells[11]) == REAL_HALT);           /* at enable */
+    assert(fdt32_to_cpu(cells[12]) == (REAL_HALT | SE0_MASK));  /* seen */
+    assert(fdt32_to_cpu(cells[13]) == REAL_HALT);           /* after restore */
+    assert(fdt32_to_cpu(cells[14]) == REAL_RCG && fdt32_to_cpu(cells[15]) == REAL_RCG);
+    kshim_se_clock_report(&probe);
+}
+
+int main(void)
+{
+    /* The recorder is process-static, so the "nothing recorded yet" assertions
+     * have to run before anything is probed. */
+    test_export_round_trip();
+    test_claim_answers_and_is_released();
+    test_slow_ack_and_slow_release_still_finishes();
+    test_branch_that_never_answers_is_still_released();
+    test_already_claimed_branch_is_never_written();
+    test_snapshot_out_of_the_table_is_refused();
+    test_no_measurement_means_no_writes();
+    test_write_that_does_not_take_is_reported();
+    printf("tb323fu_se_clock_test: PASS\n");
+    return 0;
+}

@@ -92,6 +92,8 @@ target_link_libraries(nvt_test PRIVATE kshim_dt)
 kshim_test(kaanapali_hw_test kaanapali_hw_test.c)
 kshim_test(tb323fu_se_mux_test tb323fu_se_mux_test.c "${KSHIM_ROOT}/src/dt/tb323fu_se_mux.c")
 target_link_libraries(tb323fu_se_mux_test PRIVATE kshim_dt)
+kshim_test(tb323fu_se_clock_test tb323fu_se_clock_test.c "${KSHIM_ROOT}/src/dt/tb323fu_se_clock.c")
+target_link_libraries(tb323fu_se_clock_test PRIVATE kshim_dt)
 
 
 add_library(kshim_dt STATIC

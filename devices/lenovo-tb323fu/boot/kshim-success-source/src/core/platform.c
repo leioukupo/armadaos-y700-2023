@@ -10,6 +10,7 @@
 #include <kshim_mmu.h>
 #include <st_ftm5.h>
 #if CONFIG_KSHIM_TOUCH_NVT_SPI
+#include <tb323fu_se_clock.h>
 #include <tb323fu_se_mux.h>
 #include <touch_nvt.h>
 #endif
@@ -444,14 +445,28 @@ static int touch_quiesce(void)
  * write nothing. The GCC clock ids printed here are the input the next round
  * needs before any serial engine is claimed. */
 #if CONFIG_KSHIM_TB323FU_NVT_HW_OBS
-#if CONFIG_KSHIM_TB323FU_NVT_MUX_PROBE
+#if CONFIG_KSHIM_TB323FU_NVT_MUX_PROBE || CONFIG_KSHIM_TB323FU_SE_CLOCK_PROBE
 static void nvt_mmio_write(uint64_t address, uint32_t value, void *context)
 {
     (void)context;
     /* The same identity-mapped device window the reader uses. Round 6a only
-     * ever writes a CTL cell it has just read, and only to put back what it
-     * found there. */
+     * ever writes a CTL cell it has just read, and round 6b only ever writes
+     * the one GCC vote cell its own snapshot named -- in both cases the last
+     * write puts back the value found this same boot. */
     *(volatile uint32_t *)(uintptr_t)address = value;
+}
+#endif
+
+#if CONFIG_KSHIM_TB323FU_SE_CLOCK_PROBE
+/* A clock branch is not a pin cell: the status bit can take a few microseconds
+ * to move after the vote lands, so the probe waits between polls. The arch
+ * physical counter is readable whether or not the timer driver was started,
+ * and a cntfrq of zero makes delay() return at once rather than spin -- the
+ * probe is bounded by its poll budget either way. */
+static void nvt_mmio_pause(void *context)
+{
+    (void)context;
+    delay(50);
 }
 #endif
 
@@ -488,6 +503,26 @@ static void nvt_probe_report(const struct kshim_resources *r)
             if (kshim_se_mux_probe(nvt_mmio_read, nvt_mmio_write, NULL, &mmio, &mux) == 0) {
                 kshim_se_mux_record(&mux);
                 kshim_se_mux_report(&mux);
+            }
+#endif
+#if CONFIG_KSHIM_TB323FU_SE_CLOCK_PROBE
+            /* Round 6b, the first GCC cell this launcher touches. Same
+             * discipline as 6a and a stricter preflight: a branch this boot
+             * already found clocked is left alone, and the restore happens even
+             * when the branch never answers. */
+            kshim_se_clock_probe_t clk;
+            if (kshim_se_clock_probe(nvt_mmio_read, nvt_mmio_write, nvt_mmio_pause, NULL,
+                                     &mmio, &clk) == 0) {
+                kshim_se_clock_record(&clk);
+                kshim_se_clock_report(&clk);
+            }
+            /* Then read the whole cell list again with the same reader, so the
+             * "we changed nothing" claim comes from a second measurement and
+             * not from the probes agreeing with themselves. */
+            struct kshim_nvt_mmio post;
+            if (kshim_nvt_mmio_collect(nvt_mmio_read, NULL, &board, &post) == 0) {
+                kshim_nvt_mmio_record_post(&post);
+                kshim_nvt_mmio_report_post(&post);
             }
 #endif
         }
