@@ -181,6 +181,11 @@ ArmadaOS `/home/armada/boot_a-r1afix.img`，两处回读 sha 都与候选一致�
    ```
    `-DPython3_EXECUTABLE` 必须指 venv 的 python，否则 `configure_kconfig.py` 报
    `ModuleNotFoundError: kconfiglib`。这个目录里 `nvt_test`/`kaanapali_hw_test` 连跑 20/20 稳定。
+   **主机测试目录不编 `platform.c` / `main.c`**（只编被测源文件），所以运行期接线错误
+   只有 aarch64 交叉构建才报得出来：层6a 就是这样抓到两处 —— `struct kshim_se_mux_probe`
+   其实是不存在的类型（typedef 的是匿名结构体），以及 `main.c` 漏 include。
+   ⇒ **上机前的 aarch64 构建本身算一道闸，不能拿"主机测试全绿"替代它。**
+
    ASan 目录留着专门找越界，判定用 nosan。注意 nosan 目录默认只编你要跑的 target，
    `ctest` 会把没编的报成 `Not Run`（不是失败）。
 
