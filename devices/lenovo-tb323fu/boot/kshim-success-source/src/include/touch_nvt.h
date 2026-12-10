@@ -74,16 +74,22 @@ enum {
     KSHIM_NVT_DT_MAX_HZ,
     KSHIM_NVT_DT_PEN_SUPPORT,
     KSHIM_NVT_DT_INT_PIN,         /* KSHIM_NVT_NO_PIN when the tree is silent  */
+    KSHIM_NVT_DT_INT_ADDR_HI,     /* every 64-bit value is HI cell then LO cell */
     KSHIM_NVT_DT_INT_ADDR_LO,
-    KSHIM_NVT_DT_INT_ADDR_HI,
     KSHIM_NVT_DT_RESET_PIN,
-    KSHIM_NVT_DT_RESET_ADDR_LO,
     KSHIM_NVT_DT_RESET_ADDR_HI,
+    KSHIM_NVT_DT_RESET_ADDR_LO,
     KSHIM_NVT_DT_PIN_COUNT,
     KSHIM_NVT_DT_PIN0,            /* four fixed slots, unused ones zero        */
+    KSHIM_NVT_DT_PIN1,
+    KSHIM_NVT_DT_PIN2,
+    KSHIM_NVT_DT_PIN3,
     KSHIM_NVT_DT_CLOCK_COUNT,
     KSHIM_NVT_DT_CLOCK0,          /* GCC clock ids, unresolved by design       */
-    KSHIM_NVT_DT_FIELD_COUNT      /* == 29                                    */
+    KSHIM_NVT_DT_CLOCK1,
+    KSHIM_NVT_DT_CLOCK2,
+    KSHIM_NVT_DT_CLOCK3,
+    KSHIM_NVT_DT_FIELD_COUNT      /* == 29 cells == 116 bytes                  */
 };
 
 /* Called from the round-one probe with whatever the parser produced. */

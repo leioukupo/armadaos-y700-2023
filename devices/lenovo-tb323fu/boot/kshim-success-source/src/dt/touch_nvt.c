@@ -250,11 +250,11 @@ int kshim_nvt_export(void *fdt)
         record[KSHIM_NVT_DT_MAX_HZ] = cpu_to_fdt32(b->max_hz);
         record[KSHIM_NVT_DT_PEN_SUPPORT] = cpu_to_fdt32(b->pen_support ? 1U : 0U);
         record[KSHIM_NVT_DT_INT_PIN] = cpu_to_fdt32(b->int_pin);
-        record[KSHIM_NVT_DT_INT_ADDR_LO] = cpu_to_fdt32(lo32((uint64_t)b->int_addr));
         record[KSHIM_NVT_DT_INT_ADDR_HI] = cpu_to_fdt32(hi32((uint64_t)b->int_addr));
+        record[KSHIM_NVT_DT_INT_ADDR_LO] = cpu_to_fdt32(lo32((uint64_t)b->int_addr));
         record[KSHIM_NVT_DT_RESET_PIN] = cpu_to_fdt32(b->reset_pin);
-        record[KSHIM_NVT_DT_RESET_ADDR_LO] = cpu_to_fdt32(lo32((uint64_t)b->reset_addr));
         record[KSHIM_NVT_DT_RESET_ADDR_HI] = cpu_to_fdt32(hi32((uint64_t)b->reset_addr));
+        record[KSHIM_NVT_DT_RESET_ADDR_LO] = cpu_to_fdt32(lo32((uint64_t)b->reset_addr));
         record[KSHIM_NVT_DT_PIN_COUNT] = cpu_to_fdt32((uint32_t)b->pin_count);
         for (unsigned i = 0; i < 4 && i < b->pin_count; ++i)
             record[KSHIM_NVT_DT_PIN0 + i] = cpu_to_fdt32(b->pin[i]);

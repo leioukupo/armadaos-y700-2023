@@ -10,6 +10,7 @@
 #include <touch_nvt.h>
 
 #include <assert.h>
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 
