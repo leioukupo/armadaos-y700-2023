@@ -28,6 +28,9 @@ CONFIG_KSHIM_TB323FU_SE_CLOCK_PROBE=y
 # 层6c：claim 时钟后只读 SE 自己的 GENI 格子（fw rev / dma_mode / cmd / fifo），
 # 状态位说没供电就一格都不读；时钟在每条路径上都归还。
 CONFIG_KSHIM_TB323FU_SE_OBSERVE=y
+# 层6d：只清 SE_GENI_DMA_MODE_EN(0x258) 的 bit0，看 0x64 的 FIFO_IF_DISABLE 跟不跟着掉，
+# 然后把原字节无条件写回（Android 的触摸驱动是按 GPI DMA 挂的，模式必须还给它）。
+CONFIG_KSHIM_TB323FU_SE_MODE_PROBE=y
 # CONFIG_KSHIM_SMP is not set
 # CONFIG_KSHIM_UEFI_TEST_MENU is not set
 # CONFIG_ENABLE_BANNER is not set

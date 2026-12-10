@@ -11,6 +11,7 @@
 #include <st_ftm5.h>
 #if CONFIG_KSHIM_TOUCH_NVT_SPI
 #include <tb323fu_se_clock.h>
+#include <tb323fu_se_mode.h>
 #include <tb323fu_se_mux.h>
 #include <tb323fu_se_observe.h>
 #include <touch_nvt.h>
@@ -513,13 +514,26 @@ static void nvt_probe_report(const struct kshim_resources *r)
              * The clock half is still recorded, so the 层6b record keeps being
              * published beside the new one. */
             kshim_se_observe_t obs;
+            bool engine_seen = false;
             if (kshim_se_observe(nvt_mmio_read, nvt_mmio_write, nvt_mmio_pause, NULL,
                                  &mmio, &board, &obs) == 0) {
                 kshim_se_observe_record(&obs);
                 kshim_se_observe_report(&obs);
                 kshim_se_clock_record(&obs.clock);
                 kshim_se_clock_report(&obs.clock);
+                engine_seen = obs.attempted;
             }
+#if CONFIG_KSHIM_TB323FU_SE_MODE_PROBE
+            /* Round 6d borrows one bit of the engine's mode and gives it back.
+             * Its basis is this boot's own engine reading -- no reading, no
+             * write, which is what engine_seen is for. */
+            kshim_se_mode_probe_t mode;
+            if (kshim_se_mode_probe(nvt_mmio_read, nvt_mmio_write, nvt_mmio_pause, NULL,
+                                    &mmio, engine_seen ? &obs : NULL, &mode) == 0) {
+                kshim_se_mode_record(&mode);
+                kshim_se_mode_report(&mode);
+            }
+#endif
 #else
             /* Round 6b, the first GCC cell this launcher touches. Same
              * discipline as 6a and a stricter preflight: a branch this boot

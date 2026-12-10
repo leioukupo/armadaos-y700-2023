@@ -12,6 +12,7 @@
 #include <boot_witness.h>
 #if defined(CONFIG_KSHIM_TOUCH_NVT_SPI) && CONFIG_KSHIM_TOUCH_NVT_SPI
 #include <tb323fu_se_clock.h>
+#include <tb323fu_se_mode.h>
 #include <tb323fu_se_mux.h>
 #include <tb323fu_se_observe.h>
 #include <touch_nvt.h>
@@ -1526,6 +1527,11 @@ int kshim_main(
                         /* Round 6c: what the engine itself reported while it
                          * was clocked, with the poll counts that authorised it. */
                         (void)kshim_se_observe_export(blob);
+#if defined(CONFIG_KSHIM_TB323FU_SE_MODE_PROBE) && CONFIG_KSHIM_TB323FU_SE_MODE_PROBE
+                        /* Round 6d: the mode bit we borrowed and returned, with
+                         * the FIFO-interface answer it was meant to buy. */
+                        (void)kshim_se_mode_export(blob);
+#endif
 #endif
                         (void)kshim_nvt_mmio_export_post(blob);
 #endif

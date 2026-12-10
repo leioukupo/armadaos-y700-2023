@@ -271,6 +271,36 @@ def decode_se_obs():
             "by_offset": dict((e["offset"], e["value"]) for e in entries)}
 
 
+# --- 层6d: 借了模式位又还回去（kshim,se-mode-v1）----------------------
+# version, flags, se_base HI/LO, 0x258 before/asked/read-back/restored,
+# 0x64 before/while/after, polls_at_ack.  Names mirror the flags in
+# src/include/tb323fu_se_mode.h.
+SE_MODE_FLAGS = ["attempted", "refused", "clock_claimed", "branch_running",
+                 "readback_match", "restored_match", "fifo_cleared", "fifo_restored"]
+
+
+def decode_se_mode():
+    blob = read_property("kshim,se-mode-v1")
+    if blob is None:
+        return None
+    if len(blob) < 12 * 4:
+        return {"present": False, "reason": "%d bytes, expected 48" % len(blob)}
+    c = struct.unpack(">12I", blob[:48])
+    out = {"present": True, "version": c[0], "flags": c[1],
+           "flag_names": [n for i, n in enumerate(SE_MODE_FLAGS) if c[1] & (1 << i)],
+           "se_base": (c[2] << 32) | c[3],
+           "dma_before": c[4], "dma_asked": c[5], "dma_readback": c[6],
+           "dma_restored": c[7],
+           "ifdis_before": c[8], "ifdis_while": c[9], "ifdis_after": c[10],
+           "polls_at_ack": c[11]}
+    for key, bit in (("attempted", 1), ("refused", 2), ("clock_claimed", 4),
+                     ("branch_running", 8), ("readback_match", 16),
+                     ("restored_match", 32), ("fifo_cleared", 64),
+                     ("fifo_restored", 128)):
+        out[key] = bool(c[1] & bit)
+    return out
+
+
 def mmio_diff(pre, post):
     """Which cells the write rounds left changed -- from two independent reads."""
     if not pre or not pre.get("present") or not post or not post.get("present"):
@@ -330,6 +360,8 @@ def main():
     result["mux"], result["se_clock"] = mux, se_clock
     se_obs = decode_se_obs()
     result["se_obs"] = se_obs
+    se_mode = decode_se_mode()
+    result["se_mode"] = se_mode
     result["left_behind"] = mmio_diff(mmio, mmio_post)
     if args.json:
         print(json.dumps(result, indent=2, ensure_ascii=False))
@@ -487,6 +519,32 @@ def main():
                 note = "  mode=%s" % ("0" if entry["value"] == 0 else "%#x" % entry["value"])
             print("    +0x%04x %-9s = %08x%s" % (entry["offset"], entry["name"],
                                                  entry["value"], note))
+
+    if se_mode is None:
+        line("mode probe", "absent (this runtime predates 层6d)")
+    elif not se_mode.get("present", True):
+        line("mode probe", "malformed: %s" % se_mode["reason"])
+    else:
+        print("\nBorrowed the engine's DMA-mode bit and gave it back (层6d): flags=%s "
+              "polls_at_ack=%s" % (",".join(se_mode["flag_names"]) or "none",
+                                   str(se_mode["polls_at_ack"])
+                                   if se_mode["polls_at_ack"] != NO_POLL else "never"))
+        print("  SE+0x258 DMA_MODE_EN  before=%08x asked=%08x read-back=%08x restored=%08x  [%s]"
+              % (se_mode["dma_before"], se_mode["dma_asked"], se_mode["dma_readback"],
+                 se_mode["dma_restored"],
+                 "writable, and back where it started"
+                 if se_mode["readback_match"] and se_mode["restored_match"] else
+                 "READ THIS: the mode bit did not take or did not come back"))
+        print("  SE+0x064 IF_DISABLE   before=%08x while=%08x after=%08x  [%s]"
+              % (se_mode["ifdis_before"], se_mode["ifdis_while"], se_mode["ifdis_after"],
+                 "FIFO interface follows the mode bit -- PIO path is open"
+                 if se_mode["fifo_cleared"] else
+                 "FIFO interface stayed disabled -- PIO is NOT available without "
+                 "another trick; plan for the vendor GPI DMA path instead"))
+        print("  verdict: %s" % ("we can drive this engine through the FIFOs, and the "
+                                 "engine is back in the mode Android left it in"
+                                 if se_mode["fifo_cleared"] and se_mode["restored_match"]
+                                 else "see the two rows above"))
 
     if mmio_post is None:
         line("post re-read", "absent (this runtime predates 层6b)")

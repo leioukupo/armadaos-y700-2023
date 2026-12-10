@@ -251,6 +251,24 @@ menu "Touch input"
           read at all, because on this family a load from an ungated block can
           hang the bus. Publishes /chosen:kshim,se-obs-v1 and replaces the
           standalone claim-and-release probe with this longer claim.
+
+    config KSHIM_TB323FU_SE_MODE_PROBE
+        bool "Novatek: clear the engine's DMA-mode bit and put it back"
+        depends on KSHIM_TB323FU_SE_OBSERVE
+        default n
+        help
+          Round 6d, the first word written inside a serial engine: clear bit 0 of
+          SE_GENI_DMA_MODE_EN (0x258), look at GENI_IF_DISABLE_RO (0x64) to see
+          whether the FIFO interface comes back with it, and write the original
+          byte back. The read round showed the engine parked in DMA mode, which
+          is why the FIFO path the panel round needs is unproven; upstream turns
+          the FIFOs on by clearing that same bit, so this is how we find out
+          whether the same holds on this silicon. Legal only while the engine's
+          own status register says it is powered and only if the cell still holds
+          what this boot read from it; the restore runs whatever the answer is,
+          because the vendor touch driver is wired to the GPI DMA path and must
+          find the engine in the mode its device tree left it in. Publishes
+          /chosen:kshim,se-mode-v1.
 endmenu
 
 menu "Multicore"
