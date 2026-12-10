@@ -10,6 +10,7 @@
 #include <kshim_mmu.h>
 #include <st_ftm5.h>
 #if CONFIG_KSHIM_TOUCH_NVT_SPI
+#include <tb323fu_gpio_poke.h>
 #include <tb323fu_se_clock.h>
 #include <tb323fu_se_mode.h>
 #include <tb323fu_se_mux.h>
@@ -447,7 +448,8 @@ static int touch_quiesce(void)
  * write nothing. The GCC clock ids printed here are the input the next round
  * needs before any serial engine is claimed. */
 #if CONFIG_KSHIM_TB323FU_NVT_HW_OBS
-#if CONFIG_KSHIM_TB323FU_NVT_MUX_PROBE || CONFIG_KSHIM_TB323FU_SE_CLOCK_PROBE
+#if CONFIG_KSHIM_TB323FU_NVT_MUX_PROBE || CONFIG_KSHIM_TB323FU_SE_CLOCK_PROBE || \
+    CONFIG_KSHIM_TB323FU_GPIO_POKE
 static void nvt_mmio_write(uint64_t address, uint32_t value, void *context)
 {
     (void)context;
@@ -476,6 +478,16 @@ static void nvt_mmio_pause(void *context)
  * the TLMM and GCC cells named by src/include/kaanapali_hw.h are reachable
  * without adding a mapping. This reader only loads a word: no store, no
  * barrier, no clock claim. */
+#if CONFIG_KSHIM_TB323FU_GPIO_POKE
+/* Millisecond waits for a reset pulse. Bounded by the constants in the probe;
+ * a zero cntfrq makes delay() return at once rather than hang. */
+static void nvt_delay_ms(void *context, uint32_t milliseconds)
+{
+    (void)context;
+    delay((uint64_t)milliseconds * 1000ULL);
+}
+#endif
+
 static uint32_t nvt_mmio_read(uint64_t address, void *context)
 {
     (void)context;
@@ -544,6 +556,17 @@ static void nvt_probe_report(const struct kshim_resources *r)
                                      &mmio, &clk) == 0) {
                 kshim_se_clock_record(&clk);
                 kshim_se_clock_report(&clk);
+            }
+#endif
+#if CONFIG_KSHIM_TB323FU_GPIO_POKE
+            /* Round 7: the panel's own control lines. The IO cell is driven and
+             * handed back; the post read below then re-reads every cell, so the
+             * "reset is back where we found it" claim is measured, not kept. */
+            kshim_gpio_poke_t poke;
+            if (kshim_gpio_poke(nvt_mmio_read, nvt_mmio_write, nvt_delay_ms, NULL,
+                                &mmio, &poke) == 0) {
+                kshim_gpio_poke_record(&poke);
+                kshim_gpio_poke_report(&poke);
             }
 #endif
             /* Then read the whole cell list again with the same reader, so the

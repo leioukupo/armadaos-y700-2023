@@ -327,6 +327,42 @@ def decode_se_mode():
     return out
 
 
+# --- 层7: reset 脉冲与 int 观察（kshim,gpio-poke-v1）------------------
+# kaanapali 的 PINGROUP()：CTL bit9 = 输出使能（oe_bit），IO bit1 = 输出锁存
+# （out_bit），IO bit0 = pad 实际电平（in_bit，板子写的，不是我们写的）。所以
+# "格子认了" 与 "线真的动了" 是两件事，这份解码必须分开报。
+GPIO_FLAGS = ["attempted", "refused", "oe_was_out", "oe_set", "latch_high",
+              "latch_low", "latch_release", "pad_high", "pad_low", "pad_release",
+              "latch_restored", "ctl_restored", "int_ctl_stable",
+              "int_low", "int_high"]
+GPIO_FLAG_BITS = {n: (1 << i) for i, n in enumerate(GPIO_FLAGS)}
+
+
+def decode_gpio_poke():
+    blob = read_property("kshim,gpio-poke-v1")
+    if blob is None:
+        return None
+    if len(blob) < 25 * 4:
+        return {"present": False, "reason": "%d bytes, expected 100" % len(blob)}
+    c = struct.unpack(">25I", blob[:100])
+    out = {"present": True, "version": c[0], "flags": c[1],
+           "flag_names": [n for i, n in enumerate(GPIO_FLAGS) if c[1] & (1 << i)],
+           "reset_pin": c[2],
+           "reset_ctl_addr": (c[3] << 32) | c[4],
+           "ctl_before": c[5], "ctl_driving": c[6], "ctl_restored": c[7],
+           "io_before": c[8],
+           "asked_high": c[9], "rb_high": c[10],
+           "asked_low": c[11], "rb_low": c[12],
+           "asked_release": c[13], "rb_release": c[14], "io_restored": c[15],
+           "int_pin": c[16], "int_ctl_addr": (c[17] << 32) | c[18],
+           "int_io_at_high": c[19], "int_io_at_low": c[20],
+           "int_io_at_release": c[21], "int_io_late": c[22],
+           "int_io_after_restore": c[23], "int_ctl_after": c[24]}
+    for name, bit in GPIO_FLAG_BITS.items():
+        out[name] = bool(c[1] & bit)
+    return out
+
+
 def mmio_diff(pre, post):
     """Which cells the write rounds left changed -- from two independent reads."""
     if not pre or not pre.get("present") or not post or not post.get("present"):
@@ -388,6 +424,8 @@ def main():
     result["se_obs"] = se_obs
     se_mode = decode_se_mode()
     result["se_mode"] = se_mode
+    poke = decode_gpio_poke()
+    result["gpio_poke"] = poke
     result["left_behind"] = mmio_diff(mmio, mmio_post)
     if args.json:
         print(json.dumps(result, indent=2, ensure_ascii=False))
@@ -598,6 +636,69 @@ def main():
             ("FIFO is still not reachable this way -- plan for the vendor GPI DMA path"
              if se_mode["ctl_attempted"] or se_mode["ctl_skipped"]
              else "see the rows above")))
+
+    if poke is None:
+        line("reset pulse", "absent (this runtime predates 层7)")
+    elif not poke.get("present", True):
+        line("reset pulse", "malformed: %s" % poke["reason"])
+    elif not poke["attempted"]:
+        line("reset pulse", "refused, not a single write "
+                            "(flags=%s)" % (",".join(poke["flag_names"]) or "none"))
+    else:
+        print("\nReset pulse: latch bit 1 + driver (CTL bit 9), pad level in bit 0 "
+              "(层7): flags=%s" % (",".join(poke["flag_names"]) or "none"))
+
+        def cell(value):
+            return "%08x [latch=%d pad=%d]" % (value, (value >> 1) & 1, value & 1)
+
+        print("  gpio%-3s CTL %#010x: found=%08x driving=%08x back=%08x (%s)"
+              % (poke["reset_pin"], poke["reset_ctl_addr"], poke["ctl_before"],
+                 poke["ctl_driving"], poke["ctl_restored"],
+                 "CTL 还干净" if poke["ctl_restored"] else "★CTL 没还回去"))
+        print("  gpio%-3s IO  %#010x found=%s" % (poke["reset_pin"],
+                                                 poke["reset_ctl_addr"] + 4,
+                                                 cell(poke["io_before"])))
+        for tag, asked, rb, ok in (("released ", poke["asked_high"], poke["rb_high"],
+                                   poke["latch_high"]),
+                                  ("asserted ", poke["asked_low"], poke["rb_low"],
+                                   poke["latch_low"]),
+                                  ("release  ", poke["asked_release"], poke["rb_release"],
+                                   poke["latch_release"])):
+            print("      %s ask latch=%d -> %s  [%s]"
+                  % (tag, (asked >> 1) & 1, cell(rb),
+                     "锁存认了" if ok else "★锁存没跟上"))
+        print("      handed back %s  [latch %s; bit0 是板子给的电平，不归我们还]"
+              % (cell(poke["io_restored"]),
+                 "已还原" if poke["latch_restored"] else "★未还原"))
+        print("  gpio%-3s IO  %#010x pad levels: at_released=%d at_asserted=%d "
+              "at_release=%d +50ms=%d after_restore=%d"
+              % (poke["int_pin"], poke["int_ctl_addr"] + 4,
+                 poke["int_io_at_high"] & 1, poke["int_io_at_low"] & 1,
+                 poke["int_io_at_release"] & 1, poke["int_io_late"] & 1,
+                 poke["int_io_after_restore"] & 1))
+
+        if poke["oe_set"] and poke["latch_high"] and poke["latch_low"] and poke["latch_release"]:
+            if poke["pad_high"] and poke["pad_low"] and poke["pad_release"]:
+                verdict = ("★reset 线真的动了：驱动一开 pad 就跟着锁存走"
+                           "（R2 可以按这条脉冲排时序）")
+            else:
+                verdict = ("格子认了但 pad 没跟着走（pad_high=%d pad_low=%d pad_release=%d）"
+                           "⇒ 板子把这根线按得比我们的驱动更死，R2 得先解决驱动能力/外部状态"
+                           % (poke["pad_high"], poke["pad_low"], poke["pad_release"]))
+        elif not poke["oe_set"]:
+            verdict = "★CTL bit9（输出使能）写不进去 ⇒ 这个阶段还不能把脚变成输出"
+        else:
+            verdict = "输出使能开了但锁存不完全跟（见上面三行）"
+        line("verdict", verdict)
+        if poke["int_low"] and poke["int_high"]:
+            line("int line", "★脉冲期间动过（至少一个采样与其余不同）⇒ 面板有反应可看")
+        else:
+            line("int line", "整段只读到一个电平 ⇒ 别指望 reset 释放会有中断，"
+                             "R2/R4 要按轮询排")
+        line("handed back", "CTL %s；IO 锁存 %s；int CTL %s"
+             % ("ok" if poke["ctl_restored"] else "★FAIL",
+                "ok" if poke["latch_restored"] else "★FAIL",
+                "unchanged" if poke["int_ctl_stable"] else "★CHANGED"))
 
     if mmio_post is None:
         line("post re-read", "absent (this runtime predates 层6b)")

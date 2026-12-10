@@ -39,10 +39,22 @@
 #define KSHIM_G5_TLMM_INTR_STAT_OFF 0xCU
 #define KSHIM_G5_TLMM_PIN_MAX       218U      /* gpio-ranges = <&tlmm 0 0 0xda> */
 
-/* CTL bit fields, from PINGROUP() in pinctrl-kaanapali.c. */
-#define KSHIM_G5_TLMM_PULL_BIT      0U
-#define KSHIM_G5_TLMM_IN_BIT        0U
-#define KSHIM_G5_TLMM_OUT_BIT       1U
+/* Bit fields from PINGROUP() in pinctrl-kaanapali.c. They are bit
+ * *positions*, and they belong to two different registers -- PINGROUP() names
+ * in_bit / out_bit next to io_reg, and oe_bit next to ctl_reg:
+ *   CTL (pin base + 0)   pull CTL[1:0], mux CTL[5:2], drive CTL[8:6],
+ *                        output enable CTL bit 9, egpio present/enable 11/12
+ *   IO  (pin base + 4)   bit 0 = the live pad level (what tlmm_gpio_get reads
+ *                        while the pad is an input), bit 1 = the driven value
+ *                        latch (what msm_gpio_direction_output writes first).
+ * 层7 nearly shipped "IO bit 1 = output enable, bit 0 = value" -- that is the
+ * older pinctrl-msm layout, not this SoC's. On kaanapali the output enable is
+ * CTL bit 9, so a round that only writes the IO cell never reaches the pad.
+ * Upstream's order is: write the IO latch, then set CTL bit 9.
+ */
+#define KSHIM_G5_TLMM_PULL_BIT      0U        /* CTL: pull field, 2 bits  */
+#define KSHIM_G5_TLMM_IN_BIT        0U        /* IO : live pad level      */
+#define KSHIM_G5_TLMM_OUT_BIT       1U        /* IO : driven value latch  */
 /* Function select. PINGROUP() lists 12 functions with mux_bit = 2, and
  * pinctrl-msm derives the field width from the function count: fls(12 - 1) = 4
  * bits, so MUX is CTL[5:2]. Bit 11 is NOT part of the mux field -- PINGROUP()
@@ -57,6 +69,12 @@
 #define KSHIM_G5_TLMM_OE_BIT        9U        /* output enable                  */
 #define KSHIM_G5_TLMM_EGPIO_PRESENT 11U
 #define KSHIM_G5_TLMM_EGPIO_ENABLE  12U
+
+/* The same fields as masks, spelled by which register they live in, so a round
+ * cannot borrow the wrong one. */
+#define KSHIM_G5_TLMM_CTL_OE        (1U << KSHIM_G5_TLMM_OE_BIT)
+#define KSHIM_G5_TLMM_IO_IN         (1U << KSHIM_G5_TLMM_IN_BIT)
+#define KSHIM_G5_TLMM_IO_OUT        (1U << KSHIM_G5_TLMM_OUT_BIT)
 
 /* Pins the touch panel uses, with their function table index (0 is always
  * "gpio"). The vendor DT names the four bus lanes qup4_se0_l0..l3; upstream

@@ -280,6 +280,23 @@ menu "Touch input"
           way is the vendor's GPI DMA. Both bits are returned before the clock
           is. Publishes /chosen:kshim,se-mode-v2 (v1's twelve cells unchanged,
           plus six more).
+
+    config KSHIM_TB323FU_GPIO_POKE
+        bool "Novatek: pulse the panel reset line through its IO cell and put it back"
+        depends on KSHIM_TB323FU_NVT_HW_OBS
+        default n
+        help
+          Round 7: drive the touch panel's reset line (gpio66) the way upstream
+          pinctrl-msm does it on this SoC -- set the IO cell's out_bit (CTL+4,
+          bit 1), then enable the pad with CTL bit 9, hold it low ~10 ms,
+          release, and put both cells back. The IO cell's bit 0 is the pad's own
+          level (in_bit): it is published at every step as the evidence that the
+          pulse actually left the chip, and it is deliberately not part of the
+          restore check because the board, not we, writes it. The interrupt line
+          (gpio158) is only ever read -- four samples, one of them 50 ms after
+          the release edge -- and its mux has to still be plain GPIO or the
+          whole round is refused without a single write. Publishes
+          /chosen:kshim,gpio-poke-v1 (25 cells).
 endmenu
 
 menu "Multicore"

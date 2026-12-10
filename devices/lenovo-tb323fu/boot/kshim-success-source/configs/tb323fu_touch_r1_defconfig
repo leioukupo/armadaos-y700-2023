@@ -31,6 +31,11 @@ CONFIG_KSHIM_TB323FU_SE_OBSERVE=y
 # 层6d：只清 SE_GENI_DMA_MODE_EN(0x258) 的 bit0，看 0x64 的 FIFO_IF_DISABLE 跟不跟着掉，
 # 然后把原字节无条件写回（Android 的触摸驱动是按 GPI DMA 挂的，模式必须还给它）。
 CONFIG_KSHIM_TB323FU_SE_MODE_PROBE=y
+# 层7：给 reset 打脉冲。kaanapali 的字段是 IO(CTL+4) bit1=输出锁存、bit0=pad 电平，
+# 输出使能在 CTL bit9 —— 只写 IO 格信号出不了芯片。所以两步都写、两步都还：
+# 写 IO 锁存 → 置 CTL bit9 → 10ms 低 → 释放 → 还 CTL 原值（脚退回输入）→ 还 IO 锁存原值。
+# 还原检查只比锁存位（bit0 是板子写的）；int(gpio158) 全程只读，含释放后 50ms 那一枪。
+CONFIG_KSHIM_TB323FU_GPIO_POKE=y
 # CONFIG_KSHIM_SMP is not set
 # CONFIG_KSHIM_UEFI_TEST_MENU is not set
 # CONFIG_ENABLE_BANNER is not set

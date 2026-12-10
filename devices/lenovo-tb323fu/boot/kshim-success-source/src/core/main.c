@@ -11,6 +11,7 @@
 #include <boot_metrics.h>
 #include <boot_witness.h>
 #if defined(CONFIG_KSHIM_TOUCH_NVT_SPI) && CONFIG_KSHIM_TOUCH_NVT_SPI
+#include <tb323fu_gpio_poke.h>
 #include <tb323fu_se_clock.h>
 #include <tb323fu_se_mode.h>
 #include <tb323fu_se_mux.h>
@@ -1531,6 +1532,11 @@ int kshim_main(
                         /* Round 6d: the mode bit we borrowed and returned, with
                          * the FIFO-interface answer it was meant to buy. */
                         (void)kshim_se_mode_export(blob);
+#endif
+#if defined(CONFIG_KSHIM_TB323FU_GPIO_POKE) && CONFIG_KSHIM_TB323FU_GPIO_POKE
+                        /* Round 7: the reset pulse, and what the interrupt line
+                         * did while it was happening. */
+                        (void)kshim_gpio_poke_export(blob);
 #endif
 #endif
                         (void)kshim_nvt_mmio_export_post(blob);

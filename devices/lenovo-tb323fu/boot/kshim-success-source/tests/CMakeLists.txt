@@ -98,6 +98,8 @@ kshim_test(tb323fu_se_observe_test tb323fu_se_observe_test.c "${KSHIM_ROOT}/src/
 target_link_libraries(tb323fu_se_observe_test PRIVATE kshim_dt)
 kshim_test(tb323fu_se_mode_test tb323fu_se_mode_test.c "${KSHIM_ROOT}/src/dt/tb323fu_se_mode.c" "${KSHIM_ROOT}/src/dt/tb323fu_se_clock.c")
 target_link_libraries(tb323fu_se_mode_test PRIVATE kshim_dt)
+kshim_test(tb323fu_gpio_poke_test tb323fu_gpio_poke_test.c "${KSHIM_ROOT}/src/dt/tb323fu_gpio_poke.c")
+target_link_libraries(tb323fu_gpio_poke_test PRIVATE kshim_dt)
 
 
 add_library(kshim_dt STATIC
