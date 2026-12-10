@@ -19,7 +19,7 @@
 | R1a-cb | 2026-12-10 | R1a runtime 在构建机复现（gcc 13.3，与本机 gcc 12.2 sha 不同属正常） | `77b4f1db04f8c59807bf605a0a93ef53b18c0b8f7e06215ebf8f15376829943a` | 未刷 | `tb323fu_touch_r1_defconfig: PASS (4 MiB; no undefined symbols)`；`validation.json` `bytes:4194304 undefined_symbols:[] hardware_tested:false`；`comfyui:/srv/y700/kshim/src/build/touch-r1/kShimC.bin` | PASS（离线） | |
 | R1a-obs | 2026-12-10 | 给 R1 补观测出口：NVT 事实发布成 `/chosen:kshim,nvt-dt-*`（v1 = 29 个大端 u32 cell） | `7f8dd04dd1f9fc3fc61e6bc8678816472bb0f5dbd2fcc4eff64856b4cdf11770` | 未刷 | comfyui `build/touch-r1-obs/kShimC.bin`：`tb323fu_touch_r1_defconfig: PASS (4 MiB; no undefined symbols)`；主机 `nvt_test` 两条新用例（合成树导出逐字段往返 / 未探针发 `-ENODATA`）稳定 PASS；OS 侧解码器 `diagnostics/read_nvt_probe.py` 在实机验证（出厂 runtime 下报 absent，exit=1） | 离线 PASS / 上机 PENDING | `8740b61d` + 修正 `bfc1aef1` |
 | R1a | 2026-12-08 | 解析设备树并回显事实，**不写任何 MMIO**（`tb323fu_touch_r1_defconfig`，PROBE_ONLY） | 本地 `build/touch-r1/kShimC.bin` 4194304 B（本地 gcc 12.2，与构建机 sha 不同） | 未刷（无实机） | runtime：`tb323fu_touch_r1_defconfig: PASS (4 MiB; no undefined symbols)`；主机测试：默认 FLAT 风格 **85/85 通过**（含新增 `nvt_test`），`-DKSHIM_TEST_MENU_STYLE=STAR_CHART` 时 `lvgl_test`/`lvgl_hdk_test` 失败为既有问题 | 离线 PASS / 上机 PENDING | 本机 `y700-gen5`（ahead 5，未推远端） |
-| R0.7b | **等用户确认才跑** | 把闸门过的产物真写进设备：只写 `boot_a`（`boot_b` 留作活副本） | 待定（R1a runtime `77b4f1db…`） | 只写 `boot_a` | 写前备份 sha 已登记（见回滚点）；写后整分区读回比 sha256；重启验证三条路（菜单 / Android / ArmadaOS）+ `verifiedbootstate` 仍 green；设备保持插在 comfyui，`adb reboot edl` 作最后保险 | **PENDING（未获写入许可）** | |
+| R0.7b-1 | 2026-12-10 | **层1（同物 runtime）真机刷写**：只写 `boot_a`，验证我们的重打包框架在真机能启动 | 换入出厂原 runtime `086fba1d…`（与槽内原值相同） | 只写 `boot_a`（`boot_b` 未动） | 写前现场闸门：live `boot_a`=`88bb20d1…` 无漂移、`boot_b`=`88bb20d1…`；live 与候选**解压后容器逐字节相同**（都 `f87ac29c…`）、**vbmeta 块相同**（`4e68fcf0…`）、**footer 字段相同**（`orig=vbmeta_off=17,293,312`），差异只在前 17 个 1 MiB 块（压缩区）+ `kernel_size` 字段。写入 `dd … of=/dev/disk/by-partlabel/boot_a bs=4M conv=fsync`；读回 **`ab258f99…` = 候选 sha** ✓；`boot_b` 复测仍 `88bb20d1…` ✓ | 写入 PASS / **启动验证进行中** | |
 | R1b | | 认领 SPI19 SE + pinmux + clock，读 chip ver / trim | | | `kshim: nvt stage=… id=…` | 阻塞：缺 SM8850P GCC 表 | |
 | R2 | | 复位脉冲（gpio66）+ int（gpio158），读 FWINFO 与 x_max/y_max | | | `nvt: fwinfo …` | | |
 | R3 | | host-download `novatek_ts_fw.bin`，等 `st=a3` | | | `nvt: dl step=… err=0` / `run st=a3 polls=…` | | |
@@ -88,7 +88,8 @@
 
 | 项 | 位置 | sha256 |
 |---|---|---|
-| 刷写前 `boot_a`（= 当前正在跑的那份） | 开发容器 `/root/y700-backups/boot_a-stock.img`；comfyui `/srv/y700/g5/r07a/inputs/installed-boot_a.img`（另有 `boot_a-installed.img` 同内容）；平板自身 `/tmp/boot_a-installed.img` | `88bb20d165ddeac98511d2783af8df7c731f5f4e20015d96d8ef12e2fa3550a7` |
+| 写入前的 `boot_a`（板上一份，立即回滚用） | 平板 `/home/armada/pre-live-boot_a.img` | `88bb20d165ddeac98511d2783af8df7c731f5f4e20015d96d8ef12e2fa3550a7` |
+| 写入前的 `boot_a`（= 当前正在跑的那份） | 开发容器 `/root/y700-backups/boot_a-stock.img`；comfyui `/srv/y700/g5/r07a/inputs/installed-boot_a.img`（另有 `boot_a-installed.img` 同内容）；平板自身 `/tmp/boot_a-installed.img` | `88bb20d165ddeac98511d2783af8df7c731f5f4e20015d96d8ef12e2fa3550a7` |
 | 刷写前 `boot_b` | 在线内容与 `boot_a` 相同（同一 sha）；EDL 回读那份是**安装前全零** | 同上；回读 `425382d5857f04fc49585cabbdef6fc647472ee26f52c54caaaeaad17320b3f8` |
 | 原厂（安装前）`boot_a`，退回纯 Android 用 | comfyui `/srv/y700/g5/edl-backup/images/lun4/boot_a.bin`，已复制 `r07a/inputs/stock-boot.bin` | `5173be64d8f33749f477d59196367bdeee9536080109fb152a659a51b9ac0073` |
 | 出厂 runtime（换回去用） | 容器 `/root/y700-backups/TB323FU.bin`；comfyui `r07a/inputs/TB323FU.bin`；也等于 rootfs 暂存 `/usr/share/armada/update-boot/runtimes/TB323FU.bin` | `086fba1daf6a3888fdf0abceb7e9af3f3e639401b3387e6207907e46871aa95f` |
