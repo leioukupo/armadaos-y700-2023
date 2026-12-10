@@ -33,6 +33,7 @@ Android 侧 adb 复核（`HA2PT55G`）：`ro.boot.verifiedbootstate=green`、
 | R1a-fix | 2026-12-10 | 解析器改按**固件命名**读事实，观测记录升 v2（离线 + 预置，未刷） | runtime `54d0ff80d355fa3eaec19e8dc87037dbf11a91c1ae2f8371074f204ce84fdf0c` → 镜像 `boot_a-r1afix.img` = `a7dbca0b39329269e9ab4212da9dbb4588a6dfe6ee8e6063c0c13a6646a90381`（容器 `d3bd720c…`） | 不写（板上仍是层3b `3f9bcb61…`，已复核无漂移） | **三处缺口的根因都是一条**：解析器假设 Linux 侧命名。① 中断：固件写 `novatek,irq-gpio=<…0x9e 0x2001>`（**gpio158 一直都在**，不是要从 `interrupts`/pinctrl 找），层3b 只查 `irq-gpios` 才报 `int=none`；② `spi-max-frequency` 只在 SE 节点（19.2M），现在父子各读一格并记生效值；③ `[66,66]` 是 `tp_reset_gpio` 这个 state 把 `mux{}`+`config{}` 拆开、两处都写 `gpio66`，按 state 子树遍历（`fdt_first_subnode` 递归、深度≤3，不再顺 `fdt_next_node` 扫到兄弟 state）+ 按引脚去重。顺手补 R1b/R2 要的既有事实：TLMM base `0xf000000`/217 脚、`novatek-mp-criteria-609F` 的 X_Channel=30 Y_Channel=48 IC_*_CFG_SIZE=30/48。`/chosen` 记录追加 11 格→**40 格 v2**（`kshim,nvt-dt-v2`，v1 的 29 格顺序不动），解码器先试 v2 再退 v1，**已拿板上现存 v1 实测解出**（version 1 / se 0x1a80000+0x4000 / rst 66 @ 0xf042004 / 128:se-clk）。闸门：`build/r1afix` 4 MiB+0 未决符号+5 个 `*:BOOL=OFF`；**新增 `boot/runtime-feature-diff.py`**，19 项特征与出厂 `TB323FU.bin` 逐项相等（缺项 0、新增 0）；`boot-shim-swap.py` I1–I5 全 true，`verify` 对板上层3b 镜像 `structural_equivalent=true`、槽外逐字节相同 | 离线 PASS / 上机 PENDING | `e17cf67b` |
 | 层4（R1a-fix） | 2026-12-10 | **把修好的解析器刷上机**：三处缺口是否在真机上按固件命名读出全部事实 | runtime `54d0ff80…` → 镜像 `a7dbca0b…`（容器 `d3bd720c…`） | 只写 `boot_a`（Android 侧 `by-name/boot_a`，写 0.124 s / 774 M/s；`boot_b` 仍 `88bb20d1…`） | 写前 live=`3f9bcb61…` 无漂移 → 写 → **整分区读回 = `a7dbca0b…` 与候选一致**；`adb reboot` 后 **60 秒回到 ArmadaOS**；重启后 ArmadaOS 侧再读 `boot_a` 仍是 `a7dbca0b…`（更新器没动它）。`/chosen` 现在是 **`kshim,nvt-dt-v2`**（40 格），解码逐条命中预测：`SE 0x1a80000+0x4000`、bus `qcom,spi-geni`、**`spi speed 19200000 Hz`（bus 格 19.2M、child 格 0）** ← 层3b 报 0、**`int gpio158 @ 0xf09e004 flags 0x2001`** ← 层3b 报 none、`rst gpio66 @ 0xf042004 flags 0`、**TLMM `0xf000000` / 217 脚**、**pinctrl `[66]`（去重生效）**、**面板 `X=30 Y=48` / `IC 30×48`**、`clock 128:se-clk`、`GCC 0x100000+0x1f4200`（只记录不写） | **PASS（R1a-fix 全部兑现，无一条预测落空）** | `e17cf67b` + `a41314be` + `4bec3f63` |
 | 层4-红线确认 | 2026-12-10 | 层4 的两条红线由用户实机判定 | — | 只读 | 用户回报：`adb reboot` 之后**启动器菜单仍在**、**音量键可以选择条目**、**Android 触屏正常**。也就是说自研 runtime（`54d0ff80…`）这一版：菜单渲染 ✓、按键输入 ✓、Android 侧 4.8M SPI 试验无回归 ✓ | **PASS（层4 全面成立，可作为后续轮的基线）** | |
+| R1b（离线） | 2026-12-10 | 把 SM8850P/kaanapali 的 TLMM + GCC 事实落成**有出处的表**，并更正层4 那两个地址的含义 | 不改运行期代码（新增 `src/soc/kaanapali_hw.h` + `tests/kaanapali_hw_test.c`，`touch_nvt.h` 只改注释） | 不写 | **抓到一颗雷**：同一个引脚控制器在两棵树里基址不同 —— 固件/ABL 树 `pinctrl@f000000` compatible `qcom,canoe-tlmm` reg `0xf000000+0x202000`，upstream 树 `pinctrl@f100000` compatible `qcom,kaanapali-tlmm` reg `0xf100000+0x300000`，**中断都是 GSI 208** ⇒ 同一块。upstream 的 `PINGROUP()` 用 `REG_SIZE=0x1000`、`ctl_reg=0x1000*id`、`io_reg=+4`，所以真正的 CTL/IO 在 **固件基址 +0x100000** 那个 bank 里：层4 发布的 `0xf042004 / 0xf09e004` 是"固件树算出来的地址"，**比每个引脚寄存器低整整 1 MiB**，R2 写下去必然无效（与二代 SM8475 canoe 驱动那条 +0x100000 窗口完全同构）。正确值：gpio66 CTL `0xf142000` / IO `0xf142004`，gpio158 CTL `0xf19e000` / IO `0xf19e004`。表里同时钉下 SE 身份与 GCC：`spi@1a80000` = **QUPv4 wrap4 SE0**，vote 寄存器 `0x52018`（core bit24 / core_2x bit25 / **S0 bit26**），halt `0x23550 / 0x23564 / 0xa9004`，rcg `cmd_rcgr=0xa9014`，父源 map {TCXO 0, GPLL0_MAIN 1, GPLL0_EVEN 6}，19.2M = TCXO 不分频。**clock id 绝不能跨树翻译**：upstream 该 SE 是 `119 (GCC_QUPV3_WRAP4_S0_CLK)`，固件写 `128`，而 upstream 的 128 是 wrap4 **S4** 的 clk_src —— 拿 128 去查 upstream 表会挑错引擎。SE 总线四脚也从 Android 活 DT 里挖出来：gpio48/49/50/51 = `qup4_se0_l0..l3`（upstream 合并成一个 `qup4_se0`，mux 值都是 **1**），drive-strength 6、bias-disable | 离线 PASS（`kaanapali_hw_test` 在 `build/host-nosan` 连跑 20/20；`nvt_test` 同一目录 20/20） | 本轮提交 |
 
 ### 固件 DT 的真实触摸节点（从 EDL 回读的 `dtbo_a.bin` 切出来，已确认缺口成因）
 
@@ -165,6 +166,38 @@ ArmadaOS `/home/armada/boot_a-r1afix.img`，两处回读 sha 都与候选一致�
    12-08，且菜单测试不链接 `kshim_dt`、不含 `touch_nvt.h`）——**属既有状态，不算触摸轮的回归**；
    同样代码在 `build/host-flat`（FLAT）里两个测试都 PASS。判定回归要用**同风格**的构建目录对比。
 
+5. **ASan 目录本身就有 ~25% 的启动期 SEGV，与代码无关**。`build/host-tests` 里同一个 `nvt_test`
+   跑 20 次：改动后崩 5 次、改动前（把三份文件退回 `3eb91a92` 重新编）崩 4 次 —— **A/B 相同**。
+   崩的那次**一行输出都没有**（连 `main()` 里加的 fprintf 都能打出来），`handle_segv=1` 时退化成
+   435 MB 的 `AddressSanitizer:DEADLYSIGNAL` 刷屏、`handle_segv=0` 时是干净 SIGSEGV。
+   ⇒ 单次崩、单次过**都不算证据**；要判定就得连跑 ≥20 次比**崩溃率**，并做同目录同配置的 A/B。
+6. **要确定性结论就用无 sanitizer 的目录**（本轮新建，规矩固定下来）：
+
+   ```sh
+   V=$PWD/build-venv/bin
+   cmake -S tests -B build/host-nosan -G Ninja -DPython3_EXECUTABLE=$V/python3 \
+         -DKSHIM_TEST_MENU_STYLE=STAR_CHART -DKSHIM_TEST_SANITIZERS=OFF
+   cmake --build build/host-nosan --target <你改的测试> -j4
+   ```
+   `-DPython3_EXECUTABLE` 必须指 venv 的 python，否则 `configure_kconfig.py` 报
+   `ModuleNotFoundError: kconfiglib`。这个目录里 `nvt_test`/`kaanapali_hw_test` 连跑 20/20 稳定。
+   ASan 目录留着专门找越界，判定用 nosan。注意 nosan 目录默认只编你要跑的 target，
+   `ctest` 会把没编的报成 `Not Run`（不是失败）。
+
+   **nosan 全量基线（2026-12-10 实测，先编全量再 ctest）**：`82/86 Passed`，四条固定失败，
+   全是 `STAR_CHART` 菜单风格的既有问题，**不是本分支的回归** —— 本分支对 kshim 快照只改了
+   12 个文件（`git diff --stat upstream/main..HEAD`），没有一条碰菜单代码或菜单测试：
+
+   | 失败用例 | 断言 | 出处 |
+   |---|---|---|
+   | `lvgl_test` `lvgl_hdk_test` | STAR_CHART 下的渲染断言 | upstream |
+   | `menu_modern_test:238` | `KSHIM_MENU_IS_NATIVE ? Changed == 0U : Changed != 0U` | upstream `46deadbb` |
+   | `tb323fu_menu_test:187 CheckGlyphs` | `lv_font_get_glyph_dsc(...) && !Dsc.is_placeholder` | upstream `529f42fe` |
+
+   `CheckGlyphs` 那条要记住：STAR_CHART 用的是 `lxgw_wenkai_menu.ksf` 而不是
+   `noto_sans_cjk_sc.ksf`（见 `tests/CMakeLists.txt`），所以**中文条目在这套字体下有缺字**。
+   菜单最终要靠触摸点选（R4/R5），到那一步这几条必须要么修好要么解释清楚，不能装作没看见。
+
 差分（同一子集、同样抬栈）：改动后失败 3 个，改动前 `4525e338` 失败 5 个，集合不同且改动前更多
 ⇒ 不能把这种抖动算成 R1a-obs 的回归。**规矩：只认可稳定复现的针对性用例（如 `nvt_test`），
 单次全量运行的 "85/85" 不再当证据写。** 另记既有隐患：`qualcomm_test`（`drivers/keys.c` /
@@ -200,6 +233,8 @@ ArmadaOS `/home/armada/boot_a-r1afix.img`，两处回读 sha 都与候选一致�
 | ~~boot_a 内 runtime 与 rootfs 暂存件不同版~~ **误报已更正**：同一份，sha `086fba1d…`，位于 gzip 解开的 `0x26d0000` | 已定 |
 | 启动器自己的日志从哪读（pstore？`/dev/mem`？） | 已定 | ✗ pstore 空（活 DT 无 ramoops 节点）、✗ `/dev/mem` 被 `STRICT_DEVMEM` 拦；✓ 只有 `/chosen:kshim,*`。所以 R1a 必须先加 R1a-obs 把事实发布成 chosen 属性，否则刷了看不到 |
 | 重启后 `boot_a` 会不会被更新器重写 | 已定（部分） | 不会：层1 写入后重启（uptime 0 min）整分区读回仍是 `ab258f99…`，一字未变；写入前也读过一次 `88bb20d1…` 未漂移。升级流程是否改写仍未验证。**更正**：先前那条"设备自行重启一次（uptime 1:31）"是我误读 —— 那次其实是设备在 Android 侧（ArmadaOS 的 22 端口关着），根本没有重启 |
+| 引脚寄存器到底在哪个基址（固件 vs upstream 两个基址） | R1b 已定 | 固件 `qcom,canoe-tlmm @0xf000000+0x202000` 与 upstream `qcom,kaanapali-tlmm @0xf100000+0x300000` 是同一块（中断都是 GSI 208）；**CTL = 0xf100000 + pin*0x1000，IO = +4**，层4 发布的 `0xf042004/0xf09e004` 低了 1 MiB，不能写 |
+| 该 SE 的 GCC 时钟寄存器（wrap4 SE0） | R1b 已定 | vote `0x52018`：core bit24 / core_2x bit25 / S0 bit26；halt `0x23550 / 0x23564 / 0xa9004`；rcg `0xa9014`；19.2M = TCXO 不分频。**id 不可跨树翻译**（upstream 119，固件 128） |
 | 触摸矩阵轴向（是否又是 270°） | R5 | |
 | 加 248 KB 固件后 4 MiB 槽位余量 | R3 | |
 
@@ -219,3 +254,24 @@ ArmadaOS `/home/armada/boot_a-r1afix.img`，两处回读 sha 都与候选一致�
 | 9008 全分区回读 | comfyui `/srv/y700/g5/edl-backup/images/lun{0..5}/`（139 分区 / 26 GiB + sha256 + rawprogram/read XML），devprg 在 `/srv/y700/g5/devprg/` | 见 `edl-backup-HA2PT55G.md` |
 
 写入路径固定用 `/dev/disk/by-partlabel/boot_a`（UFS 盘符会漂，不要写 `sdXn`）。
+
+## R1b 抓来的参考件（都带 sha256，谁都能复核我抄的数对不对）
+
+upstream 取自 `torvalds/linux` **v7.3-rc4** = `93f51579e7df248780214094418f205253383cc5`
+（这个 base 是仓库 `kernel/tb323fu-linux-11a25bf8/*/kernel/PROVENANCE.md` 自己声明的）：
+
+| 文件 | sha256 |
+|---|---|
+| `drivers/clk/qcom/gcc-kaanapali.c` | `6fcd0f5c5725a39a0fc52bf97a0ef2605c329003e2e4d22ed2b2e7072abe5492` |
+| `drivers/pinctrl/qcom/pinctrl-kaanapali.c` | `ccf066c64d9697478ed2a2d2ef9a19fa0a463b967415c2e2271836da67a5f5e0` |
+| `include/dt-bindings/clock/qcom,kaanapali-gcc.h` | `fbfec4c0b2d88a93561b84fc6eaca0ee59bb84ee2e13c3e91f8f996940bbbe1c` |
+| `arch/arm64/boot/dts/qcom/kaanapali.dtsi` | `60d8f77348a12bb8b531320d81262aaf743622c29b5d620e210f8a8715edf6ee` |
+
+真机侧（Android 运行时，只读取自 `/sys/firmware/fdt`）：`/srv/y700/g5/ref/android-live-fdt.dtb` =
+`2b86f459149d0fbf7ccf2662562792e56c0faa971b939ee01b37e0db8d21caa8`（968,727 B，decompile 出 42,281 行）。
+它顺带证实了 **4.8 MHz 试验在真机上确实生效**：`.../spi@1a80000/spi-max-frequency` 实测已是
+`0x00493e00` = 4,800,000，而不是原厂 19,200,000。
+
+调试期的临时挂载（Android 侧 `mount -t debugfs none /dev/fs_dbg`，只为读 pinctrl 的
+`pinmux-pins`/`pinmux-functions`；不重启就消失，不改任何东西）观察到：gpio48-51 被
+`1a80000.spi` 持有、gpio66 被 `spi19.0` 持有（function gpio）、gpio158 走 `gpio-request`。

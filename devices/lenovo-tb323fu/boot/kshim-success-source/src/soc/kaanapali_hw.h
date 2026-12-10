@@ -1,0 +1,125 @@
+/* SPDX-License-Identifier: MIT */
+/*
+ * SM8850P / Kaanapali (TB323FU, board "baldur") hardware facts for the touch
+ * path. Every number here names the source it came from; nothing is inferred
+ * from the other generation. Read this file before writing any MMIO.
+ *
+ * Sources, all fetched and read on 2026-12-10:
+ *   upstream v7.3-rc4 drivers/pinctrl/qcom/pinctrl-kaanapali.c  (sha256 in
+ *     devices/lenovo-tb323fu/docs/touch-menu-port-rounds.md)
+ *   upstream v7.3-rc4 drivers/clk/qcom/gcc-kaanapali.c
+ *   upstream v7.3-rc4 include/dt-bindings/clock/qcom,kaanapali-gcc.h
+ *   upstream v7.3-rc4 arch/arm64/boot/dts/qcom/kaanapali.dtsi
+ *   the firmware tree this board actually boots: /sys/firmware/fdt read off
+ *     the running Android side (android-live-fdt.dtb) and the dtbo carved out
+ *     of the EDL read-back
+ */
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+
+/* --- TLMM: the 1 MiB trap -------------------------------------------------
+ * The same pin controller appears under two different bases:
+ *   firmware/ABL tree : qcom,canoe-tlmm    reg = 0xf000000 + 0x202000
+ *   upstream tree     : qcom,kaanapali-tlmm reg = 0xf100000 + 0x300000
+ * both with GSI interrupt 208, so it is one block. The pin registers sit in the
+ * bank upstream points at, i.e. firmware base + 0x100000. That is the same
+ * shift the canoe driver adds on SM8475, and it is why the address published
+ * by the round-one probe (derived from the firmware reg) is NOT a hardware
+ * register address: it is exactly 1 MiB below every pin.
+ */
+#define KSHIM_G5_TLMM_FIRMWARE_BASE 0xF000000U
+#define KSHIM_G5_TLMM_BANK_SHIFT    0x100000U
+#define KSHIM_G5_TLMM_PIN_BANK      (KSHIM_G5_TLMM_FIRMWARE_BASE + KSHIM_G5_TLMM_BANK_SHIFT)
+#define KSHIM_G5_TLMM_STRIDE        0x1000U   /* REG_SIZE in pinctrl-kaanapali.c */
+#define KSHIM_G5_TLMM_CTL_OFF       0x0U      /* mux, pull, drive strength, OE  */
+#define KSHIM_G5_TLMM_IO_OFF        0x4U      /* in / out / status              */
+#define KSHIM_G5_TLMM_INTR_CFG_OFF  0x8U
+#define KSHIM_G5_TLMM_INTR_STAT_OFF 0xCU
+#define KSHIM_G5_TLMM_PIN_MAX       218U      /* gpio-ranges = <&tlmm 0 0 0xda> */
+
+/* CTL bit fields, from PINGROUP() in pinctrl-kaanapali.c. */
+#define KSHIM_G5_TLMM_PULL_BIT      0U
+#define KSHIM_G5_TLMM_IN_BIT        0U
+#define KSHIM_G5_TLMM_OUT_BIT       1U
+#define KSHIM_G5_TLMM_MUX_SHIFT     2U        /* function select, 11 bits wide  */
+#define KSHIM_G5_TLMM_MUX_MASK      (0x7FFU << KSHIM_G5_TLMM_MUX_SHIFT)
+#define KSHIM_G5_TLMM_DRV_SHIFT     6U        /* drive strength                 */
+#define KSHIM_G5_TLMM_OE_BIT        9U        /* output enable                  */
+#define KSHIM_G5_TLMM_EGPIO_PRESENT 11U
+#define KSHIM_G5_TLMM_EGPIO_ENABLE  12U
+
+/* Pins the touch panel uses, with their function table index (0 is always
+ * "gpio"). The vendor DT names the four bus lanes qup4_se0_l0..l3; upstream
+ * collapses them into the single "qup4_se0" entry, and both mean mux value 1
+ * on these pins. */
+#define KSHIM_G5_TOUCH_PIN_RESET    66U       /* vendor tp_reset_gpio, pull-up   */
+#define KSHIM_G5_TOUCH_PIN_INT      158U      /* vendor novatek,irq-gpio         */
+#define KSHIM_G5_TOUCH_PIN_MISO     48U       /* qup4_se0_l0                     */
+#define KSHIM_G5_TOUCH_PIN_MOSI     49U       /* qup4_se0_l1                     */
+#define KSHIM_G5_TOUCH_PIN_CLK      50U       /* qup4_se0_l2                     */
+#define KSHIM_G5_TOUCH_PIN_CS       51U       /* qup4_se0_l3                     */
+#define KSHIM_G5_TOUCH_MUX_QUP4_SE0 1U
+
+static inline bool kshim_g5_tlmm_pin_valid(uint32_t pin)
+{
+    return pin < KSHIM_G5_TLMM_PIN_MAX;
+}
+
+/* Register addresses for one pin's CTL / IO cell. */
+static inline uintptr_t kshim_g5_tlmm_ctl(uint32_t pin)
+{
+    return (uintptr_t)(KSHIM_G5_TLMM_PIN_BANK + (uint64_t)pin * KSHIM_G5_TLMM_STRIDE
+                       + KSHIM_G5_TLMM_CTL_OFF);
+}
+
+static inline uintptr_t kshim_g5_tlmm_io(uint32_t pin)
+{
+    return (uintptr_t)(KSHIM_G5_TLMM_PIN_BANK + (uint64_t)pin * KSHIM_G5_TLMM_STRIDE
+                       + KSHIM_G5_TLMM_IO_OFF);
+}
+
+/* --- GCC: the serial engine that hosts the panel --------------------------
+ * The panel hangs off spi@1a80000, which upstream calls spi19 and which is
+ * QUPv4 wrap 4, serial engine 0. Its clock is one branch plus its rcg: there is
+ * no separate m-ahb/s-ahb pair in this board's tree, unlike the older
+ * generations the QUP resolver was written against.
+ *
+ * The clock *id* is only a per-driver enum and must never be translated between
+ * the two trees:
+ *   upstream  id 119 = GCC_QUPV3_WRAP4_S0_CLK   (clock-names "se")
+ *   firmware  id 128                            (clock-names "se-clk")
+ * Upstream's 128 is GCC_QUPV3_WRAP4_S4_CLK_SRC, a different engine entirely.
+ * What is portable is the register offset, so that is what we carry.
+ */
+#define KSHIM_G5_SE_BASE   0x01A80000U        /* spi@1a80000 == wrap4 SE0     */
+#define KSHIM_G5_SE_SIZE   0x4000U
+#define KSHIM_G5_GCC_BASE  0x00100000U        /* qcom,kaanapali-gcc, 0x1f4200  */
+#define KSHIM_G5_GCC_SIZE  0x1F4200U
+
+/* clk_branch2 shape: one shared vote/clear pair, one per-clock halt register.
+ * Enabling writes the bit to VOTE_REG; disabling writes it to VOTE_REG + 4;
+ * the branch's own status lives in HALT_REG. */
+#define KSHIM_G5_GCC_WRAP4_VOTE_REG   0x52018U
+#define KSHIM_G5_GCC_WRAP4_CORE_BIT   24U     /* gcc_qupv3_wrap4_core_clk      */
+#define KSHIM_G5_GCC_WRAP4_CORE_2X_BIT 25U    /* gcc_qupv3_wrap4_core_2x_clk   */
+#define KSHIM_G5_GCC_WRAP4_S0_BIT     26U     /* gcc_qupv3_wrap4_s0_clk        */
+#define KSHIM_G5_GCC_WRAP4_CORE_HALT  0x23550U
+#define KSHIM_G5_GCC_WRAP4_CORE_2X_HALT 0x23564U
+#define KSHIM_G5_GCC_WRAP4_S0_HALT    0xA9004U
+#define KSHIM_G5_GCC_WRAP4_S0_RCG     0xA9014U  /* cmd_rcgr of ..._s0_clk_src  */
+#define KSHIM_G5_GCC_WRAP4_S0_RCG_WINDOW 0x3CU
+
+/* rcg parents (gcc_parent_map_0) and the slot that gives the panel's speed. */
+#define KSHIM_G5_RCG_PARENT_TCXO       0U
+#define KSHIM_G5_RCG_PARENT_GPLL0_MAIN 1U
+#define KSHIM_G5_RCG_PARENT_GPLL0_EVEN 6U
+/* ftbl_gcc_qupv3_wrap1_s4_clk_src: 19200000 == TCXO, div 1, no M/N. */
+#define KSHIM_G5_SE_RATE_19P2MHZ       19200000U
+#define KSHIM_G5_SE_RATE_4P8MHZ_DIV    4U      /* 19200000 / 4 = 4800000        */
+
+static inline uint32_t kshim_g5_gcc_vote_mask(uint32_t bit)
+{
+    return 1U << bit;
+}

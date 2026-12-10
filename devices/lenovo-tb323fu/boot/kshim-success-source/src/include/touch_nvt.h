@@ -43,10 +43,18 @@ struct kshim_nvt_board {
     bool pen_support;
 };
 
-/* Verified linear TLMM layouts: register = base + pin * 0x1000 + 4. kaanapali's
- * DT base already includes the bank shift the canoe driver adds, so it must not
- * be biased a second time. Pin 217 on canoe/kaanapali is the UFS reset output
- * and is excluded, as in src/dt/keys.c. */
+/* Verified linear TLMM layouts: register = base + pin * 0x1000 + 4.
+ *
+ * WARNING for this board: on TB323FU the firmware device tree declares the pin
+ * controller as qcom,canoe-tlmm at 0xf000000 with a 0x202000 window, while the
+ * upstream tree declares the same block (same GSI interrupt 208) as
+ * qcom,kaanapali-tlmm at 0xf100000. The pin registers live in the latter bank,
+ * so the address computed here from the *firmware* reg base is 1 MiB below the
+ * real CTL/IO cell. It is published by round one as a DT fact -- "this is what
+ * the firmware tree says" -- and it is NOT the address round two may write.
+ * src/soc/kaanapali_hw.h carries the corrected map with its sources.
+ * Pin 217 on canoe/kaanapali is the UFS reset output and is excluded, as in
+ * src/dt/keys.c. */
 uint32_t kshim_nvt_tlmm_gpio_count(const void *fdt, int provider);
 int kshim_nvt_gpio_address(uintptr_t base, uint32_t pin, uint32_t gpio_count, uintptr_t *address);
 
