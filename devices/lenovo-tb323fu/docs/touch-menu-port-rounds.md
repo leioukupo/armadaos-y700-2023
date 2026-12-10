@@ -50,13 +50,30 @@ Android 侧 adb 复核（`HA2PT55G`）：`ro.boot.verifiedbootstate=green`、
 4. **更正**：我先前写的"自研 runtime 是出厂 runtime 的正当替身"是**错的**——当时只核了
    存储/设置那批魔数，漏掉整个磁盘引导子系统（type=7 条目靠它），正是层3 失败的原因。
 
-## 退路（实测存在，不需要 9008 写）
+## 退路：现在的主通道是 Android root（实测），不是菜单也不是 9008
 
-启动器菜单的进阶动作里有 **A/B 槽切换**（`menu_locale.c`：`Switch to slot A/B`，
-并有"该槽未通过引导检查则不可选"的保护），另有 **9008 下载模式**排队动作。
-层3 把 A 槽换成我们的 runtime 后 ArmadaOS 起不来，但 A 槽的启动器本身仍然工作
-（菜单在、Android 进得去、仍 locked+green），所以走菜单切到 B（B 槽是原厂
-`88bb20d1…`）即可回到 ArmadaOS 再把 A 槽写回。**这条退路比 EDL 写入可靠得多，优先用它。**
+层3 把 A 槽换成缺磁盘引导的 runtime 后，**启动器连菜单一起跳过**（`[1] 机身 Linux` /
+`[2] Linux 诊断模式` 无法 staging，只剩 base Android ⇒ 直接引导 Android），
+所以"菜单里切 A/B 槽"在那种状态下用不上。真正可靠的是 Android 侧 root：
+
+| 环节 | 实测 |
+|---|---|
+| Magisk | `magisk -v` = **31.1:MAGISK:R**（31100）；su 在 **`/debug_ramdisk/su`**，裸 `su` 不在 adb shell 的 PATH 里 |
+| root 域 | `su -c id` → `uid=0 … context=u:r:magisk:s0` |
+| 传输 | `adb push` 96 MiB：**209 MB/s / 0.46 秒**（Wi-Fi scp 传 96 MB 两次都把会话搞挂，别再走网络） |
+| 写入 | `su -c "dd if=… of=/dev/block/by-name/boot_a bs=4M conv=fsync"`：**1.6 GB/s** |
+| 校验 | 写前写后都 `su -c "dd if=/dev/block/by-name/boot_a bs=1M count=96 \| sha256sum"` |
+| 独立性 | Magisk 补丁不在 `boot_a`（排除法：`boot`/`vendor_boot`/`dtbo`/`vbmeta` 与安装前回读逐字节一致，只有 `init_boot_a` 变了）⇒ **A 槽怎么写坏都不影响这条通道** |
+
+已实测一次完整救回：`a644c04f…`（坏）→ 写层1 `ab258f99…` → 读回一致 → 50 秒回到 ArmadaOS，
+13 个 `kshim,*` 属性在位，`armada,boot-source=armada_boot`。
+
+**更正两条旧记录**：① "这台机器未 root"是 PATH 假阴性（`su` 不在 shell PATH，
+`/debug_ramdisk/su` 可达）；解锁确实没有（`flash.locked=1` + green）。
+② `init_boot_a` 的改动更可能是 **Magisk 的补丁**而非 ArmadaOS 安装器 —— 这对 AVB 那条
+结论只会更硬：连第三方改过的受 hash 保护分区都能在 locked+green 下启动。
+
+菜单里仍有 A/B 槽切换与 9008 排队动作（`menu_locale.c`），但只在启动器正常显示菜单时可用。
 
 ## R0.7b 备好待选的可刷镜像（都在 comfyui `/srv/y700/g5/artifacts/`，闸门 I1–I5 全 true）
 
@@ -65,6 +82,7 @@ Android 侧 adb 复核（`HA2PT55G`）：`ro.boot.verifiedbootstate=green`、
 | 1 闸门同物 | `086fba1d…`（出厂原样） | `ab258f99c540358888f6c32591eefe900c0a734c025fd7eaafef06ebda163b7f` | `f87ac29c…`（与板上正在跑的那份**逐字节相同**） |
 | 2 自研基线 | `68da8b53…`（无触摸） | `86663942f2fc993033e5d3d103ad59d245f92436838a40a7093ee89dfc65111e` | `6266259e…` |
 | 3 触摸 R1a-obs | `7f8dd04d…` | `a644c04f4fcb95e3eebce1b1b2d7acab8e37f7bcd69cea12ec00b7f224b878f2` | `837819dc…` |
+| **3b 修正版（构料等同）** | `e42736a6…` | `3f9bcb61c3e99496007d70396171388bb5aa556b389d9cfb0b84b92d336f0023` | `4e304c15…` |
 
 早先那份 `boot_a-r1a-candidate.img`（`05aee1a7…`）用的是修布局**之前**的 `77b4f1db…`，作废，只留作历史。
 
@@ -119,6 +137,8 @@ Android 侧 adb 复核（`HA2PT55G`）：`ro.boot.verifiedbootstate=green`、
 
 | 项 | 位置 | sha256 |
 |---|---|---|
+| 板内即时回滚件（Android root 可达） | 平板 `/data/local/tmp/boot_a-identity.img`（层1 `ab258f99…`） | `ab258f99c540358888f6c32591eefe900c0a734c025fd7eaafef06ebda163b7f` |
+| 板内即时回滚件（ArmadaOS 侧） | 平板 `/home/armada/pre-live-boot_a.img`、`/home/armada/boot_a-identity.img` | `88bb20d1…` / `ab258f99…` |
 | 写入前的 `boot_a`（板上一份，立即回滚用） | 平板 `/home/armada/pre-live-boot_a.img` | `88bb20d165ddeac98511d2783af8df7c731f5f4e20015d96d8ef12e2fa3550a7` |
 | 写入前的 `boot_a`（= 当前正在跑的那份） | 开发容器 `/root/y700-backups/boot_a-stock.img`；comfyui `/srv/y700/g5/r07a/inputs/installed-boot_a.img`（另有 `boot_a-installed.img` 同内容）；平板自身 `/tmp/boot_a-installed.img` | `88bb20d165ddeac98511d2783af8df7c731f5f4e20015d96d8ef12e2fa3550a7` |
 | 刷写前 `boot_b` | 在线内容与 `boot_a` 相同（同一 sha）；EDL 回读那份是**安装前全零** | 同上；回读 `425382d5857f04fc49585cabbdef6fc647472ee26f52c54caaaeaad17320b3f8` |
