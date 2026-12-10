@@ -31,6 +31,7 @@ Android 侧 adb 复核（`HA2PT55G`）：`ro.boot.verifiedbootstate=green`、
 | R1a-缺口 | 2026-12-10 | 解析器三处与固件 DT 对不上（R1b 之前必须修） | — | — | ① `spi-max-frequency` 在**父节点**（`tb323fu_android_touch.c` 早就知道并就地改 19.2M→4.8M），而 `touch_nvt.c` 只查子节点 ⇒ 上报 0 Hz；② 固件节点没有 `irq-gpios` ⇒ 上报 `int=none`（**当时推断错了**：`3eb91a92` 切出节点后确认固件用 `novatek,irq-gpio`，脚是 158，一直在那里）；③ pinctrl 解析出 `[66, 66]` 重复且没抓到 int 脚（Linux 侧是 158） | 待修（R1a-fix） |
 | R0.7b-3b-确认 | 2026-12-10 | 层3b 的两条红线由用户实机判定 | — | 只读 | 用户回报：**启动器菜单正常显示**（自研 runtime 的 LVGL 菜单在真机渲染出来了，不只是默认项走通）、**Android 触屏照旧**（`CONFIG_KSHIM_TB323FU_ANDROID_TOUCH_4M8=y` 生效且没回归）；Android 侧自查 `verifiedbootstate=green`、`flash.locked=1`、`slot_suffix=_a`，`su` 上下文 `u:r:magisk:s0`；两侧都读到 `boot_a`=`3f9bcb61…`（= 层3b 候选，无漂移）、`boot_b`=`88bb20d1…`（未动） | **PASS（层3b 全面成立）** | |
 | R1a-fix | 2026-12-10 | 解析器改按**固件命名**读事实，观测记录升 v2（离线 + 预置，未刷） | runtime `54d0ff80d355fa3eaec19e8dc87037dbf11a91c1ae2f8371074f204ce84fdf0c` → 镜像 `boot_a-r1afix.img` = `a7dbca0b39329269e9ab4212da9dbb4588a6dfe6ee8e6063c0c13a6646a90381`（容器 `d3bd720c…`） | 不写（板上仍是层3b `3f9bcb61…`，已复核无漂移） | **三处缺口的根因都是一条**：解析器假设 Linux 侧命名。① 中断：固件写 `novatek,irq-gpio=<…0x9e 0x2001>`（**gpio158 一直都在**，不是要从 `interrupts`/pinctrl 找），层3b 只查 `irq-gpios` 才报 `int=none`；② `spi-max-frequency` 只在 SE 节点（19.2M），现在父子各读一格并记生效值；③ `[66,66]` 是 `tp_reset_gpio` 这个 state 把 `mux{}`+`config{}` 拆开、两处都写 `gpio66`，按 state 子树遍历（`fdt_first_subnode` 递归、深度≤3，不再顺 `fdt_next_node` 扫到兄弟 state）+ 按引脚去重。顺手补 R1b/R2 要的既有事实：TLMM base `0xf000000`/217 脚、`novatek-mp-criteria-609F` 的 X_Channel=30 Y_Channel=48 IC_*_CFG_SIZE=30/48。`/chosen` 记录追加 11 格→**40 格 v2**（`kshim,nvt-dt-v2`，v1 的 29 格顺序不动），解码器先试 v2 再退 v1，**已拿板上现存 v1 实测解出**（version 1 / se 0x1a80000+0x4000 / rst 66 @ 0xf042004 / 128:se-clk）。闸门：`build/r1afix` 4 MiB+0 未决符号+5 个 `*:BOOL=OFF`；**新增 `boot/runtime-feature-diff.py`**，19 项特征与出厂 `TB323FU.bin` 逐项相等（缺项 0、新增 0）；`boot-shim-swap.py` I1–I5 全 true，`verify` 对板上层3b 镜像 `structural_equivalent=true`、槽外逐字节相同 | 离线 PASS / 上机 PENDING | `e17cf67b` |
+| 层4（R1a-fix） | 2026-12-10 | **把修好的解析器刷上机**：三处缺口是否在真机上按固件命名读出全部事实 | runtime `54d0ff80…` → 镜像 `a7dbca0b…`（容器 `d3bd720c…`） | 只写 `boot_a`（Android 侧 `by-name/boot_a`，写 0.124 s / 774 M/s；`boot_b` 仍 `88bb20d1…`） | 写前 live=`3f9bcb61…` 无漂移 → 写 → **整分区读回 = `a7dbca0b…` 与候选一致**；`adb reboot` 后 **60 秒回到 ArmadaOS**；重启后 ArmadaOS 侧再读 `boot_a` 仍是 `a7dbca0b…`（更新器没动它）。`/chosen` 现在是 **`kshim,nvt-dt-v2`**（40 格），解码逐条命中预测：`SE 0x1a80000+0x4000`、bus `qcom,spi-geni`、**`spi speed 19200000 Hz`（bus 格 19.2M、child 格 0）** ← 层3b 报 0、**`int gpio158 @ 0xf09e004 flags 0x2001`** ← 层3b 报 none、`rst gpio66 @ 0xf042004 flags 0`、**TLMM `0xf000000` / 217 脚**、**pinctrl `[66]`（去重生效）**、**面板 `X=30 Y=48` / `IC 30×48`**、`clock 128:se-clk`、`GCC 0x100000+0x1f4200`（只记录不写） | **PASS（R1a-fix 全部兑现，无一条预测落空）** | `e17cf67b` + `a41314be` + `4bec3f63` |
 
 ### 固件 DT 的真实触摸节点（从 EDL 回读的 `dtbo_a.bin` 切出来，已确认缺口成因）
 
@@ -184,8 +185,11 @@ ArmadaOS `/home/armada/boot_a-r1afix.img`，两处回读 sha 都与候选一致�
 | chip ver / trim | R1 | |
 | 超采样系数与 x_max / y_max | R2 | |
 | SM8850P 上 GENI SE 的 DMA 是否可用（SM8475 必须 PIO） | R3（先 PIO） | |
-| **SM8850P / kaanapali 的 GCC clock 寄存器表**（`gcc-kaanapali.c` + `qcom,gcc-kaanapali.h` 不在仓库里） | R1a 回显 id，R1b 之前必须补表 | |
-| 运行时设备树里 SPI 控制器的真实 compatible 字符串 | R1a | |
+| **SM8850P / kaanapali 的 GCC clock 寄存器表**（`gcc-kaanapali.c` + `qcom,gcc-kaanapali.h` 不在仓库里） | R1a 回显 id，R1b 之前必须补表 | id 已定：SE 只挂 **一个** clock，`128:se-clk`（Linux 侧是 se=132 / ahb=133，**不能照抄**）；GCC 窗口 `0x100000+0x1f4200`。**表本身仍未补，R1b 的活** |
+| 触摸两条线的脚号、地址与 TLMM 基址 | 层4 已定 | reset **gpio66 @ 0xf042004**（flags 0）、interrupt **gpio158 @ 0xf09e004**（flags `0x2001`）；固件 DT 里 **TLMM 基址 = `0xf000000`、217 脚** —— 与 Linux 侧的 `0xf100000` 不同，R2 算地址必须用前者 |
+| `spi-max-frequency` 声明在哪、值多少 | 层4 已定 | 只在 **SE 控制器节点**（`spi@1a80000`），原厂 **19,200,000**；面板子节点没有这一格。4.8M 试验就是就地改这一格（`fdt_setprop_inplace_u32`，不许改树大小） |
+| 面板通道数 / IC 配置尺寸 | 层4 已定 | `novatek-mp-criteria-609F`：`X_Channel=30`、`Y_Channel=48`、`IC_X_CFG_SIZE=30`、`IC_Y_CFG_SIZE=48`（R2/R5 事件解码与超采样的输入） |
+| 运行时设备树里 SPI 控制器的真实 compatible 字符串 | R1a 已定 | `qcom,spi-geni`（Linux 驱动叫 `qcom,geni-spi`，别按 Linux 名去找节点） |
 | ~~`boot_a` 内那段"启动链补丁容器"必须原样保留~~ **误判已更正**：`KSCFGR1`/`KSBOOTL1`/`ARMUPD1`/`VNDRBOOT`/`AVB0` 是 4 MiB shim 自己 rodata 里的常量（`storage_config.c` / `storage_ab.c` / `update_trial.h`），容器在 `0x2ad01dc` 就结束了 | R0.7a 已定 |
 | AVB 是否拦改动（boot / init_boot 的 hash 是否生效） | R0.6b 已定 | **不拦**：板上 boot_a 与 init_boot_a 都在受保护字节内被改过，仍 locked+green 启动；启动链分区（abl/xbl/vbmeta）反而一个字节没变 |
 | `UnpackTool` 为什么拒绝板上镜像 | R0.7a 已定 | manifest 用了 `type=7`（boot-disk 选择器），vendored packer 枚举只到 `MANIFEST=6` —— 板上镜像出自更新版 packer |
@@ -203,7 +207,8 @@ ArmadaOS `/home/armada/boot_a-r1afix.img`，两处回读 sha 都与候选一致�
 | 项 | 位置 | sha256 |
 |---|---|---|
 | 板内即时回滚件（Android root 可达） | 平板 `/data/local/tmp/boot_a-identity.img`（层1 `ab258f99…`） | `ab258f99c540358888f6c32591eefe900c0a734c025fd7eaafef06ebda163b7f` |
-| **当前正在跑的这份**（层3b，刷层4 失败时立即还原） | 平板 Android `/data/local/tmp/boot_a-r1aobs-disk.img`、ArmadaOS `/home/armada/boot_a-r1aobs-disk.img`；comfyui `/srv/y700/g5/artifacts/boot_a-r1aobs-disk.img` | `3f9bcb61c3e99496007d70396171388bb5aa556b389d9cfb0b84b92d336f0023` |
+| **上一份（层3b `3f9bcb61…`）**：层4 出问题时立即还原 | 平板 Android `/data/local/tmp/boot_a-r1aobs-disk.img`、ArmadaOS `/home/armada/boot_a-r1aobs-disk.img`；comfyui `/srv/y700/g5/artifacts/boot_a-r1aobs-disk.img` | `3f9bcb61c3e99496007d70396171388bb5aa556b389d9cfb0b84b92d336f0023` |
+| **当前正在跑的这份**（层4 R1a-fix） | 平板 Android `/data/local/tmp/boot_a-r1afix.img`、ArmadaOS `/home/armada/boot_a-r1afix.img`；comfyui `/srv/y700/g5/artifacts/boot_a-r1afix.img`；runtime 本体 comfyui `artifacts/kshim-tb323fu-r1afix.bin` | `a7dbca0b39329269e9ab4212da9dbb4588a6dfe6ee8e6063c0c13a6646a90381` |
 | 板内即时回滚件（ArmadaOS 侧） | 平板 `/home/armada/pre-live-boot_a.img`、`/home/armada/boot_a-identity.img` | `88bb20d1…` / `ab258f99…` |
 | 写入前的 `boot_a`（板上一份，立即回滚用） | 平板 `/home/armada/pre-live-boot_a.img` | `88bb20d165ddeac98511d2783af8df7c731f5f4e20015d96d8ef12e2fa3550a7` |
 | 写入前的 `boot_a`（= 当前正在跑的那份） | 开发容器 `/root/y700-backups/boot_a-stock.img`；comfyui `/srv/y700/g5/r07a/inputs/installed-boot_a.img`（另有 `boot_a-installed.img` 同内容）；平板自身 `/tmp/boot_a-installed.img` | `88bb20d165ddeac98511d2783af8df7c731f5f4e20015d96d8ef12e2fa3550a7` |
