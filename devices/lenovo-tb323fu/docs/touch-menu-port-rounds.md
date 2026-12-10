@@ -30,6 +30,44 @@ Android 侧 adb 复核（`HA2PT55G`）：`ro.boot.verifiedbootstate=green`、
 | R1a-事实 | 2026-12-10 | 启动器眼中的**固件 DT** 触摸事实（首次实测） | — | 只读 | SE=`0x1a80000+0x4000`；bus compatible=`qcom,spi-geni`（Linux 侧是 `qcom,geni-spi`）；`pen-support`=真；reset=`gpio66 @ 0xf042004` ⇒ **固件里 TLMM 基址是 `0xf000000`，不是 Linux 侧的 `0xf100000`**；GCC=`0x100000+0x1f4200`；clocks=`[128]` 且名字是 `se-clk`（Linux 侧是 se=132 / ahb=133） | 已取到，见下条缺口 | |
 | R1a-缺口 | 2026-12-10 | 解析器三处与固件 DT 对不上（R1b 之前必须修） | — | — | ① `spi-max-frequency` 在**父节点**（`tb323fu_android_touch.c` 早就知道并就地改 19.2M→4.8M），而 `touch_nvt.c` 只查子节点 ⇒ 上报 0 Hz；② 固件节点没有 `irq-gpios`，中断要从 `interrupts`（SE 的 GSI 中断）+ pinctrl 状态里找 ⇒ 上报 `int=none`；③ pinctrl 解析出 `[66, 66]` 重复且没抓到 int 脚（Linux 侧是 158） | 待修（R1a-fix） |
 
+### 固件 DT 的真实触摸节点（从 EDL 回读的 `dtbo_a.bin` 切出来，已确认缺口成因）
+
+切法：`dtbo_a.bin`（75,497,472 B）里按 DTB magic `d00dfeed` + 头部 totalsize 逐个 carve，
+得 59 份可被 `dtc` 接受的 DTB，其中 7 份含 `novatek`，含 `kaanapali|baldur` 的是
+`k001f5872` / `k002786d9`。节点形状（这就是启动器看到的样子）：
+
+```
+novatek@0 {
+    compatible = "novatek,NVT-ts-spi";
+    reg = <0x00>;  status = "ok";
+    novatek,reset-gpio = <0xffffffff 0x42 0x00>;    /* gpio 66 */
+    novatek,irq-gpio   = <0xffffffff 0x9e 0x2001>;  /* gpio 158，flag 0x2001 */
+    pinctrl-names = "default";  pinctrl-0 = <0x36>;
+    novatek,pen-support;  novatek,mp-support-dt;
+    novatek-mp-criteria-609F@0 {
+        IC_X_CFG_SIZE = <0x1e>;  IC_Y_CFG_SIZE = <0x30>;  IC_KEY_CFG_SIZE = <0x04>;
+        X_Channel = <0x1e>;      Y_Channel = <0x30>;      /* 30 x 48 通道 */
+        AIN_X/AIN_Y/AIN_KEY = 通道映射表 …
+    }
+}
+```
+
+⇒ **缺口 ②③ 的真因**：固件 DT 用的是带前缀的单数属性
+`novatek,reset-gpio` / `novatek,irq-gpio`，Linux 侧才是 `reset-gpios` / `irq-gpios`。
+我们的解析器只认 Linux 命名，所以 `int=none`、pinctrl 也只抓到复位脚。
+中断脚就是 **gpio158（0x9e）**，与 Linux 侧一致 —— 之前"固件里没有 irq-gpios"是我读错属性名。
+
+⇒ **缺口 ①** 由 `tb323fu_android_touch.c` 证实：`spi-max-frequency` 在**父节点**
+`/soc/qcom,qupv3_4_geni_se@1ac0000/spi@1a80000`，原厂 19,200,000，启动器用
+`fdt_setprop_inplace_u32` 就地改成 4,800,000（不能加子节点属性、不能改树大小）。
+
+⇒ **给 R5 的免费输入**：`X_Channel=30`、`Y_Channel=48` 与 `AIN_X/AIN_Y` 映射表
+（面板通道几何），加上 mp-criteria 子节点名 `novatek-mp-criteria-609F`（IC 型号线索）。
+
+R1a-fix 要做四件事：属性名补 `novatek,irq-gpio`/`novatek,reset-gpio`；
+`spi-max-frequency` 从父节点读并同时记录改写前后值；pinctrl 去重并保留 state 名；
+clocks 只有一个时也要完整记录（实测固件里是 `128:se-clk`）。
+
 ### R1a-fix 的取材办法（避免再猜）
 
 `dtbo_a.bin` 里只有 overlay（DTB magic 在 `0x780`、`0x59df2` … 多份），切不出合并后的基树。
