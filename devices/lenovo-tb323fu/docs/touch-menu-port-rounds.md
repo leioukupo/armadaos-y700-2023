@@ -80,6 +80,7 @@
 | 板上 manifest 的两个 Linux 条目名 | R0.7a 已定 | `机身 Linux`（先前误记为"菜单 Linux"）、`Linux 诊断模式`，都是 64 B 选择器存根 @ `0x2ad0000`/`0x2ad0040` |
 | ~~boot_a 内 runtime 与 rootfs 暂存件不同版~~ **误报已更正**：同一份，sha `086fba1d…`，位于 gzip 解开的 `0x26d0000` | 已定 |
 | 启动器自己的日志从哪读（pstore？`/dev/mem`？） | 已定 | ✗ pstore 空（活 DT 无 ramoops 节点）、✗ `/dev/mem` 被 `STRICT_DEVMEM` 拦；✓ 只有 `/chosen:kshim,*`。所以 R1a 必须先加 R1a-obs 把事实发布成 chosen 属性，否则刷了看不到 |
+| 重启后 `boot_a` 会不会被更新器重写 | 已定（部分） | 不会：设备自行重启一次（uptime 1:31）后整分区读回仍是 `88bb20d1…`，一字未变。至少"普通重启不改 boot_a"成立；升级流程是否改写仍未验证 |
 | 触摸矩阵轴向（是否又是 270°） | R5 | |
 | 加 248 KB 固件后 4 MiB 槽位余量 | R3 | |
 
