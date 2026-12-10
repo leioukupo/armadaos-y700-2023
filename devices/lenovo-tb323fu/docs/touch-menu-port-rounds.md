@@ -50,6 +50,7 @@
 | 自研 runtime 是否保有出厂 runtime 的存储/设置/升级试用机制 | R0.7a 已定 | 保有：同一批魔数都在，出厂 `0xdaf68…` vs 自研 `0xce910…`（偏移差即代码量差） |
 | 板上 manifest 的两个 Linux 条目名 | R0.7a 已定 | `机身 Linux`（先前误记为"菜单 Linux"）、`Linux 诊断模式`，都是 64 B 选择器存根 @ `0x2ad0000`/`0x2ad0040` |
 | ~~boot_a 内 runtime 与 rootfs 暂存件不同版~~ **误报已更正**：同一份，sha `086fba1d…`，位于 gzip 解开的 `0x26d0000` | 已定 |
+| 启动器自己的日志从哪读（pstore？`/dev/mem`？） | 已定 | ✗ pstore 空（活 DT 无 ramoops 节点）、✗ `/dev/mem` 被 `STRICT_DEVMEM` 拦；✓ 只有 `/chosen:kshim,*`。所以 R1a 必须先加 R1a-obs 把事实发布成 chosen 属性，否则刷了看不到 |
 | 触摸矩阵轴向（是否又是 270°） | R5 | |
 | 加 248 KB 固件后 4 MiB 槽位余量 | R3 | |
 

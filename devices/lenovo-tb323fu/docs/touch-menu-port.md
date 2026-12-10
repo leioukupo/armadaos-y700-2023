@@ -603,6 +603,45 @@ vbmeta 字节不变 / 新 runtime 是合法 ARM64 Image 且装得下。
 闸门  I1 I2 I3 I4 I5 全 true；identity_swap=true；outer_gzip_bytes_identical=false（仅压缩层）
 ```
 
+### 观测通道（实机查清，直接决定 R1a 上机有没有意义）
+
+启动器的 `printf` 走 PL011 UART，板子上没有可用串口；所以"刷进去能不能看到东西"必须另找路。实机结果：
+
+| 通道 | 实测 | 可用性 |
+|---|---|---|
+| `/sys/fs/pstore/` | **空** | ✗ —— 活设备树里**根本没有 ramoops 节点**（`find /proc/device-tree -iname \x27*ramoops*\x27` 无结果），所以载荷内核没挂 ramoops；shim 的 `tb323fu_ramoops_capture/bind` 这条链在当前出厂 runtime 下没有生效 |
+| `/dev/mem` 读 22 个 `kshim-firmware@…` 保留区 | `dd: Bad address` | ✗ —— 这些区全是 `no-map=yes`，且内核 `CONFIG_STRICT_DEVMEM=y` |
+| **`/proc/device-tree/chosen/` 里的 `kshim,*` 属性** | 现成可读，出厂 runtime 已经在用（`kshim,boot-timing-ms`、`kshim,mmu-early`、`kshim,settings-build`、`kshim,last-boot-v1`、`kshim,next-action`、`kshim,edl-request-*`、`kshim,launcher-settings-version` …） | ✓ **唯一已验证的通道** |
+
+⇒ **R1a 现在这份刷上去是看不到任何东西的**：它的 `configs/tb323fu_touch_r1_defconfig` 里是
+`CONFIG_DEBUG_LEVEL_NONE=y`，回显靠 `kshim_nvt_report()` 的 `printf`，而 `printf` 没有出口。
+所以 R1a 上机前要先加一轮 **R1a-obs**：把 `kshim_nvt_board` 的事实（SE 基址/大小、`spi-max-frequency`、
+INT/复位脚、pinctrl 状态、GCC clock id 列表、GCC 基址）发布成
+handoff DT 的 `/chosen:kshim,nvt-dt-v1`（一条定长记录，或若干 `kshim,nvt-*` 字符串），
+Linux 侧 `cat /proc/device-tree/chosen/kshim,nvt-*` 就能拿到。
+这与 shim 现有的 `boot_metrics` / `boot_witness` 发布机制同源，不引入新通道。
+
+另外记一条：bootargs 里现在是 `quiet loglevel=3`，而 `edl-devices.json` 的
+`diagnosticMode=verbose` 对应**菜单里的 `Linux 诊断模式` 条目**（会补
+`loglevel=8 ignore_loglevel printk.time=1 initcall_debug rd.debug`）。
+诊断载荷内核侧的日志走这一条，但它看不到启动器自己的输出。
+
+### R0.7b 的分层（写设备前要先定：写哪一层）
+
+写 `boot_a` 是不可回避的（设备上唯一的启动器位置就是它），风险按"信息量/代价"分三层，
+每层只动一个变量：
+
+| 层 | 换进去的 runtime | 证明什么 | 风险 |
+|---|---|---|---|
+| 1 | **同一份**出厂 runtime（闸门产物 `ab258f99…`） | 我们的重打包链在真机能启动：gzip 重压 + `kernel_size` 改 + vbmeta/footer 摆放都对 | 最低 —— 解压后容器与板上正在跑的**逐字节相同**，唯一变量是外层框架 |
+| 2 | R0 基线 `68da8b53…`（无触摸，我们的工具链产出） | 自研 runtime 是出厂 runtime 的**即插即用替身**（引导链、存储设置、触摸 4.8 MHz quirk 都没退化） | 中 —— 换了代码，可能引导异常 |
+| 3 | R1a(+obs) `77b4f1db…` | 拿到 SM8850P 的 SE/clock/pin 事实，解锁 R1b | 同上 |
+
+未验证的退路必须说清楚：`boot_b` 现在与 `boot_a` 同内容（安装器写了两槽），但
+**XBL 在 A 槽失败时是否自动回退到 B 槽未实测**；9008 我们只做过**读**，
+locked 机器上 firehose 是否允许 **写** 未验证。所以第一次写设备选哪一层，
+是把"最坏情况要进 9008 且可能写不进去"这个风险摊开之后由用户拍板的决定。
+
 ## 尚未确定的事实（需要实机或固件才能定）
 
 1. 五代 NT36536 命中哪张 memory map（由 chip ver / trim 决定）→ 需要 R1 的 trim 读数。
