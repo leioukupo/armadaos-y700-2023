@@ -490,6 +490,13 @@ runtime 之后只剩 476 字节：两个 64 B 选择器存根 + 60 B manifest �
 USB 实测：comfyui（192.168.31.3）上 `adb` 认到 `17ef:7fde Lenovo LEGION Y700 Gen5`；
 设备在 Android 时 ArmadaOS 的 22 端口关闭，两侧切换靠启动器菜单或热键。
 
+### 层1 上机后的独立确认（OS 自己报的，不是我的哈希推算）
+
+写完 `boot_a`（`ab258f99…`）重启进 Android，adb 读：`ro.boot.verifiedbootstate=green`、
+`ro.boot.flash.locked=1`、`ro.boot.slot_suffix=_a`。也就是说不只是"原厂安装器留下的 boot/init_boot
+哈希不匹配也能 green"，**我们自己重打包的那份同样 locked+green 启动**，且启动器菜单与 Android
+触屏都正常。
+
 ### AVB 实测：boot / init_boot 的 hash descriptor 在这台机器上不构成闸门
 
 这条回答"改 `boot_a` 会不会让 locked 机器变红或不启动"，全部来自实测

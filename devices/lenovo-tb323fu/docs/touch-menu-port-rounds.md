@@ -19,7 +19,11 @@
 | R1a-cb | 2026-12-10 | R1a runtime 在构建机复现（gcc 13.3，与本机 gcc 12.2 sha 不同属正常） | `77b4f1db04f8c59807bf605a0a93ef53b18c0b8f7e06215ebf8f15376829943a` | 未刷 | `tb323fu_touch_r1_defconfig: PASS (4 MiB; no undefined symbols)`；`validation.json` `bytes:4194304 undefined_symbols:[] hardware_tested:false`；`comfyui:/srv/y700/kshim/src/build/touch-r1/kShimC.bin` | PASS（离线） | |
 | R1a-obs | 2026-12-10 | 给 R1 补观测出口：NVT 事实发布成 `/chosen:kshim,nvt-dt-*`（v1 = 29 个大端 u32 cell） | `7f8dd04dd1f9fc3fc61e6bc8678816472bb0f5dbd2fcc4eff64856b4cdf11770` | 未刷 | comfyui `build/touch-r1-obs/kShimC.bin`：`tb323fu_touch_r1_defconfig: PASS (4 MiB; no undefined symbols)`；主机 `nvt_test` 两条新用例（合成树导出逐字段往返 / 未探针发 `-ENODATA`）稳定 PASS；OS 侧解码器 `diagnostics/read_nvt_probe.py` 在实机验证（出厂 runtime 下报 absent，exit=1） | 离线 PASS / 上机 PENDING | `8740b61d` + 修正 `bfc1aef1` |
 | R1a | 2026-12-08 | 解析设备树并回显事实，**不写任何 MMIO**（`tb323fu_touch_r1_defconfig`，PROBE_ONLY） | 本地 `build/touch-r1/kShimC.bin` 4194304 B（本地 gcc 12.2，与构建机 sha 不同） | 未刷（无实机） | runtime：`tb323fu_touch_r1_defconfig: PASS (4 MiB; no undefined symbols)`；主机测试：默认 FLAT 风格 **85/85 通过**（含新增 `nvt_test`），`-DKSHIM_TEST_MENU_STYLE=STAR_CHART` 时 `lvgl_test`/`lvgl_hdk_test` 失败为既有问题 | 离线 PASS / 上机 PENDING | 本机 `y700-gen5`（ahead 5，未推远端） |
-| R0.7b-1 | 2026-12-10 | **层1（同物 runtime）真机刷写**：只写 `boot_a`，验证我们的重打包框架在真机能启动 | 换入出厂原 runtime `086fba1d…`（与槽内原值相同） | 只写 `boot_a`（`boot_b` 未动） | 写前现场闸门：live `boot_a`=`88bb20d1…` 无漂移、`boot_b`=`88bb20d1…`；live 与候选**解压后容器逐字节相同**（都 `f87ac29c…`）、**vbmeta 块相同**（`4e68fcf0…`）、**footer 字段相同**（`orig=vbmeta_off=17,293,312`），差异只在前 17 个 1 MiB 块（压缩区）+ `kernel_size` 字段。写入 `dd … of=/dev/disk/by-partlabel/boot_a bs=4M conv=fsync`；读回 **`ab258f99…` = 候选 sha** ✓；`boot_b` 复测仍 `88bb20d1…` ✓ | 写入 PASS；**重启后启动验证 PASS（Linux 路径）**：84 秒回到 ArmadaOS；`boot_a` 读回仍是 `ab258f99…`（重启不被重写）；`/chosen` 里 13 个 `kshim,*` 属性齐全（`settings-build=native-ufs-settings-v3`、`launcher-settings-version=4`、`mmu-early=1,0`、`last-boot-v1`、`boot-timing-version=1`），`armada,boot-source=armada_boot`、`armada,root-medium=internal`、`armada,boot-witness` 都在 ⇒ 新写入的启动器跑完并完成了 Linux handoff。仍待现场确认：菜单显示、选"原厂 Android"能否进 + Android 触屏是否照旧 | **PASS（层1）** | |
+| R0.7b-1 | 2026-12-10 | **层1（同物 runtime）真机刷写**：只写 `boot_a`，验证我们的重打包框架在真机能启动 | 换入出厂原 runtime `086fba1d…`（与槽内原值相同） | 只写 `boot_a`（`boot_b` 未动） | 写前现场闸门：live `boot_a`=`88bb20d1…` 无漂移、`boot_b`=`88bb20d1…`；live 与候选**解压后容器逐字节相同**（都 `f87ac29c…`）、**vbmeta 块相同**（`4e68fcf0…`）、**footer 字段相同**（`orig=vbmeta_off=17,293,312`），差异只在前 17 个 1 MiB 块（压缩区）+ `kernel_size` 字段。写入 `dd … of=/dev/disk/by-partlabel/boot_a bs=4M conv=fsync`；读回 **`ab258f99…` = 候选 sha** ✓；`boot_b` 复测仍 `88bb20d1…` ✓ | 写入 PASS；**重启后启动验证 PASS（Linux 路径）**：84 秒回到 ArmadaOS；`boot_a` 读回仍是 `ab258f99…`（重启不被重写）；`/chosen` 里 13 个 `kshim,*` 属性齐全（`settings-build=native-ufs-settings-v3`、`launcher-settings-version=4`、`mmu-early=1,0`、`last-boot-v1`、`boot-timing-version=1`），`armada,boot-source=armada_boot`、`armada,root-medium=internal`、`armada,boot-witness` 都在 ⇒ 新写入的启动器跑完并完成了 Linux handoff。用户现场确认：**启动器菜单正常显示，Android 触屏照旧**。
+Android 侧 adb 复核（`HA2PT55G`）：`ro.boot.verifiedbootstate=green`、
+`ro.boot.flash.locked=1`、`ro.boot.slot_suffix=_a` —— 写入我们重打包的 boot_a 之后
+系统自己报告仍是 locked+green，这是 AVB 那条结论由 OS 侧属性给出的独立确认 |
+**PASS（层1，三条路全通）** | |
 | R1b | | 认领 SPI19 SE + pinmux + clock，读 chip ver / trim | | | `kshim: nvt stage=… id=…` | 阻塞：缺 SM8850P GCC 表 | |
 | R2 | | 复位脉冲（gpio66）+ int（gpio158），读 FWINFO 与 x_max/y_max | | | `nvt: fwinfo …` | | |
 | R3 | | host-download `novatek_ts_fw.bin`，等 `st=a3` | | | `nvt: dl step=… err=0` / `run st=a3 polls=…` | | |
@@ -80,7 +84,7 @@
 | 板上 manifest 的两个 Linux 条目名 | R0.7a 已定 | `机身 Linux`（先前误记为"菜单 Linux"）、`Linux 诊断模式`，都是 64 B 选择器存根 @ `0x2ad0000`/`0x2ad0040` |
 | ~~boot_a 内 runtime 与 rootfs 暂存件不同版~~ **误报已更正**：同一份，sha `086fba1d…`，位于 gzip 解开的 `0x26d0000` | 已定 |
 | 启动器自己的日志从哪读（pstore？`/dev/mem`？） | 已定 | ✗ pstore 空（活 DT 无 ramoops 节点）、✗ `/dev/mem` 被 `STRICT_DEVMEM` 拦；✓ 只有 `/chosen:kshim,*`。所以 R1a 必须先加 R1a-obs 把事实发布成 chosen 属性，否则刷了看不到 |
-| 重启后 `boot_a` 会不会被更新器重写 | 已定（部分） | 不会：设备自行重启一次（uptime 1:31）后整分区读回仍是 `88bb20d1…`，一字未变。至少"普通重启不改 boot_a"成立；升级流程是否改写仍未验证 |
+| 重启后 `boot_a` 会不会被更新器重写 | 已定（部分） | 不会：层1 写入后重启（uptime 0 min）整分区读回仍是 `ab258f99…`，一字未变；写入前也读过一次 `88bb20d1…` 未漂移。升级流程是否改写仍未验证。**更正**：先前那条"设备自行重启一次（uptime 1:31）"是我误读 —— 那次其实是设备在 Android 侧（ArmadaOS 的 22 端口关着），根本没有重启 |
 | 触摸矩阵轴向（是否又是 270°） | R5 | |
 | 加 248 KB 固件后 4 MiB 槽位余量 | R3 | |
 
