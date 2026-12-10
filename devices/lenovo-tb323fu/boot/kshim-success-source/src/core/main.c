@@ -1509,6 +1509,11 @@ int kshim_main(
                         /* R1c: the read-only register snapshot rides out beside
                          * it. Same rule -- diagnostics never block handoff. */
                         (void)kshim_nvt_mmio_export(blob);
+#if defined(CONFIG_KSHIM_TB323FU_NVT_MUX_PROBE) && CONFIG_KSHIM_TB323FU_NVT_MUX_PROBE
+                        /* Round 6a: what the poke-and-restore actually saw, in
+                         * before/asked/read-back/restored form. */
+                        (void)kshim_se_mux_export(blob);
+#endif
 #endif
 #endif
 #if defined(CONFIG_KSHIM_STORAGE_ENTRY_PROBE) && CONFIG_KSHIM_STORAGE_ENTRY_PROBE

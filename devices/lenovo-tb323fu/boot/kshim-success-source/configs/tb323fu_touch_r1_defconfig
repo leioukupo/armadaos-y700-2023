@@ -20,6 +20,8 @@ CONFIG_KSHIM_TOUCH_NVT_PROBE_ONLY=y
 # R1c: read (never write) the TLMM/GCC cells named by src/include/kaanapali_hw.h
 # and publish them in /chosen, so the round that writes starts from measurement.
 CONFIG_KSHIM_TB323FU_NVT_HW_OBS=y
+# 层6a：只动 SE 四脚的 mux 位，写完读回并原样恢复；单元格与本 boot 实测不一致就拒写。
+CONFIG_KSHIM_TB323FU_NVT_MUX_PROBE=y
 # CONFIG_KSHIM_SMP is not set
 # CONFIG_KSHIM_UEFI_TEST_MENU is not set
 # CONFIG_ENABLE_BANNER is not set

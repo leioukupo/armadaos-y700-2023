@@ -141,6 +141,36 @@ def decode_mmio():
     return out
 
 
+# --- 层6a: poke-and-restore 的结果（kshim,nvt-mux-v1）-------------------
+# version, refused, mismatches, unrestored, then per lane (6 cells):
+# ctl_addr HI/LO, pin, asked, read-back, restored-after-write-back.
+MUX_LANES = ["miso", "mosi", "clk", "cs"]
+
+
+def decode_mux():
+    blob = read_property("kshim,nvt-mux-v1")
+    if blob is None:
+        return None
+    if len(blob) < 28 * 4:
+        return {"present": False, "reason": "%d bytes, expected 112" % len(blob)}
+    cells = struct.unpack(">28I", blob[:112])
+    out = {"present": True, "version": cells[0], "refused": cells[1],
+           "mismatches": cells[2], "unrestored": cells[3], "lanes": []}
+    at = 4
+    for index, label in enumerate(MUX_LANES):
+        out["lanes"].append({
+            "lane": label,
+            "ctl_addr": (cells[at] << 32) | cells[at + 1],
+            "pin": cells[at + 2], "asked": cells[at + 3],
+            "read_back": cells[at + 4], "restored": cells[at + 5],
+            "refused": bool(cells[1] & (1 << index)),
+            "mismatch": bool(cells[2] & (1 << index)),
+            "unrestored": bool(cells[3] & (1 << index)),
+        })
+        at += 6
+    return out
+
+
 def decode():
     for record_name, layout in RECORDS:
         blob = read_property(record_name)
@@ -248,6 +278,26 @@ def main():
               % (mmio["gcc"]["halt"]["addr"], mmio["gcc"]["halt"]["value"],
                  mmio["gcc"]["rcg"]["addr"], mmio["gcc"]["rcg"]["value"]))
         print("  (nothing above was written; these are loads only)")
+
+    mux = decode_mux()
+    if mux is None:
+        line("mux probe", "absent (this runtime predates 层6a)")
+    elif not mux.get("present", True):
+        line("mux probe", "malformed: %s" % mux["reason"])
+    else:
+        ok = (mux["refused"] | mux["mismatches"] | mux["unrestored"]) == 0
+        print("\nPoke-and-restore on the four serial-engine lanes (层6a): "
+              "refused=%02x mismatch=%02x unrestored=%02x -> %s"
+              % (mux["refused"], mux["mismatches"], mux["unrestored"],
+                 "every lane wrote, verified and put itself back" if ok else
+                 "READ THE PER-LANE ROWS BELOW"))
+        for lane in mux["lanes"]:
+            tag = "refused (not written)" if lane["refused"] else (
+                "NOT RESTORED" if lane["unrestored"] else (
+                "read-back mismatch" if lane["mismatch"] else "ok"))
+            print("  %-4s gpio%-3s CTL %#010x  asked=%08x read-back=%08x restored=%08x  [%s]"
+                  % (lane["lane"], lane["pin"], lane["ctl_addr"], lane["asked"],
+                     lane["read_back"], lane["restored"], tag))
     return 0
 
 

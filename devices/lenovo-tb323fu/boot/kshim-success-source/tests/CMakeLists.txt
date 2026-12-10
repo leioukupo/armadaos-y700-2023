@@ -90,6 +90,8 @@ kshim_test(st_ftm5_test st_ftm5_test.c "${KSHIM_ROOT}/src/drivers/st_ftm5.c" "${
 kshim_test(nvt_test nvt_test.c "${KSHIM_ROOT}/src/drivers/nvt_spi.c")
 target_link_libraries(nvt_test PRIVATE kshim_dt)
 kshim_test(kaanapali_hw_test kaanapali_hw_test.c)
+kshim_test(tb323fu_se_mux_test tb323fu_se_mux_test.c "${KSHIM_ROOT}/src/dt/tb323fu_se_mux.c")
+target_link_libraries(tb323fu_se_mux_test PRIVATE kshim_dt)
 
 
 add_library(kshim_dt STATIC

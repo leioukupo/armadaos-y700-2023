@@ -10,6 +10,7 @@
 #include <kshim_mmu.h>
 #include <st_ftm5.h>
 #if CONFIG_KSHIM_TOUCH_NVT_SPI
+#include <tb323fu_se_mux.h>
 #include <touch_nvt.h>
 #endif
 #include <kshim_lvgl_os.h>
@@ -443,6 +444,17 @@ static int touch_quiesce(void)
  * write nothing. The GCC clock ids printed here are the input the next round
  * needs before any serial engine is claimed. */
 #if CONFIG_KSHIM_TB323FU_NVT_HW_OBS
+#if CONFIG_KSHIM_TB323FU_NVT_MUX_PROBE
+static void nvt_mmio_write(uint64_t address, uint32_t value, void *context)
+{
+    (void)context;
+    /* The same identity-mapped device window the reader uses. Round 6a only
+     * ever writes a CTL cell it has just read, and only to put back what it
+     * found there. */
+    *(volatile uint32_t *)(uintptr_t)address = value;
+}
+#endif
+
 /* The early MMU identity-maps [0, 0x80000000) as device-nGnRnE read/write, so
  * the TLMM and GCC cells named by src/include/kaanapali_hw.h are reachable
  * without adding a mapping. This reader only loads a word: no store, no
@@ -469,6 +481,15 @@ static void nvt_probe_report(const struct kshim_resources *r)
         if (kshim_nvt_mmio_collect(nvt_mmio_read, NULL, &board, &mmio) == 0) {
             kshim_nvt_mmio_record(&mmio);
             kshim_nvt_mmio_report(&mmio);
+#if CONFIG_KSHIM_TB323FU_NVT_MUX_PROBE
+            /* Round 6a consumes this boot's own measurement: no snapshot means
+             * no writes. Whatever it does, it puts the cells back. */
+            struct kshim_se_mux_probe mux;
+            if (kshim_se_mux_probe(nvt_mmio_read, nvt_mmio_write, NULL, &mmio, &mux) == 0) {
+                kshim_se_mux_record(&mux);
+                kshim_se_mux_report(&mux);
+            }
+#endif
         }
     }
 #endif

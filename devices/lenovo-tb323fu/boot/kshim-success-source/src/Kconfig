@@ -200,6 +200,18 @@ menu "Touch input"
           below the pin bank -- and whether the boot loader already has the
           serial engine clocked. Either answer removes a guess from the round
           that writes.
+
+    config KSHIM_TB323FU_NVT_MUX_PROBE
+        bool "Novatek: mux the serial-engine lanes to QUP and put them back"
+        depends on KSHIM_TB323FU_NVT_HW_OBS
+        default n
+        help
+          Round 6a, the first write to this board's pin controller: for each of
+          the four lanes the read round found still in GPIO, write the QUP
+          function value, read it back, and write the original bits straight
+          back. A lane whose cell no longer matches what this same boot measured
+          is refused without being touched, and a read-back that disagrees is
+          reported instead of hidden. Publishes /chosen:kshim,nvt-mux-v1.
 endmenu
 
 menu "Multicore"
