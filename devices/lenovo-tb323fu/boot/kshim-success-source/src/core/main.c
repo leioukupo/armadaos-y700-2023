@@ -1505,6 +1505,11 @@ int kshim_main(
                          * so they ride out as /chosen:kshim,nvt-dt-*. A fit failure is
                          * diagnostic only and must not stop the payload handoff. */
                         (void)kshim_nvt_export(blob);
+#if defined(CONFIG_KSHIM_TB323FU_NVT_HW_OBS) && CONFIG_KSHIM_TB323FU_NVT_HW_OBS
+                        /* R1c: the read-only register snapshot rides out beside
+                         * it. Same rule -- diagnostics never block handoff. */
+                        (void)kshim_nvt_mmio_export(blob);
+#endif
 #endif
 #if defined(CONFIG_KSHIM_STORAGE_ENTRY_PROBE) && CONFIG_KSHIM_STORAGE_ENTRY_PROBE
                         /* Failure to fit diagnostics must not stop payload boot. */

@@ -90,7 +90,7 @@ kshim_test(st_ftm5_test st_ftm5_test.c "${KSHIM_ROOT}/src/drivers/st_ftm5.c" "${
 kshim_test(nvt_test nvt_test.c "${KSHIM_ROOT}/src/drivers/nvt_spi.c")
 target_link_libraries(nvt_test PRIVATE kshim_dt)
 kshim_test(kaanapali_hw_test kaanapali_hw_test.c)
-target_include_directories(kaanapali_hw_test PRIVATE "${KSHIM_ROOT}/src/soc")
+
 
 add_library(kshim_dt STATIC
     "${KSHIM_ROOT}/src/dt/memory_overlay.c"

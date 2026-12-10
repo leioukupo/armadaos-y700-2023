@@ -94,6 +94,49 @@ def strings(out):
                 out["bus_compatible"] = raw.split(b"\0")[0].decode("utf-8", "replace")
 
 
+# --- R1c: the read-only register snapshot (kshim,nvt-mmio-v1) -----------
+# Cell order mirrors kshim_nvt_mmio_export() in src/dt/touch_nvt.c:
+#   version, read_mask, then per pin slot (5 cells): ctl_addr HI/LO, pin, CTL, IO
+#   then three triples: GCC vote, GCC branch halt, GCC rcg.
+MMIO_SLOTS = ["rst", "int", "miso", "mosi", "clk", "cs"]
+MMIO_MASK = 0x100000  # the shared wrap4 vote register bit layout
+
+
+def decode_mmio():
+    blob = read_property("kshim,nvt-mmio-v1")
+    if blob is None:
+        return None
+    if len(blob) < 41 * 4:
+        return {"present": False, "reason": "%d bytes, expected 164" % len(blob)}
+    cells = struct.unpack(">41I", blob[:164])
+    out = {"present": True, "version": cells[0], "read_mask": cells[1], "pins": [],
+           "gcc": {}}
+    at = 2
+    for index, label in enumerate(MMIO_SLOTS):
+        ctl_addr = (cells[at] << 32) | cells[at + 1]
+        entry = {"slot": label, "read": bool(cells[1] & (1 << index)), "pin": cells[at + 2],
+                 "ctl_addr": ctl_addr, "ctl": cells[at + 3], "io": cells[at + 4]}
+        if entry["read"]:
+            # Fields as declared by PINGROUP() in upstream pinctrl-kaanapali.c.
+            # The drive-strength width is not pinned down by that macro, so it
+            # is shown raw as bits 6..8 rather than translated into milliamps.
+            entry["mux"] = (entry["ctl"] >> 2) & 0x7FF
+            entry["out_bit"] = (entry["ctl"] >> 1) & 1
+            entry["oe_bit"] = (entry["ctl"] >> 9) & 1
+            entry["drive_bits_6_8"] = (entry["ctl"] >> 6) & 7
+            entry["pull_bit_0"] = entry["ctl"] & 1
+        out["pins"].append(entry)
+        at += 5
+    for key in ("vote", "halt", "rcg"):
+        out["gcc"][key] = {"addr": (cells[at] << 32) | cells[at + 1], "value": cells[at + 2]}
+        at += 3
+    votes = out["gcc"]["vote"]["value"]
+    out["gcc"]["vote_bits"] = {"wrap4_core": bool(votes & (1 << 24)),
+                               "wrap4_core_2x": bool(votes & (1 << 25)),
+                               "wrap4_se0": bool(votes & (1 << 26))}
+    return out
+
+
 def decode():
     for record_name, layout in RECORDS:
         blob = read_property(record_name)
@@ -173,6 +216,33 @@ def main():
     line("clock ids", result["clock_ids"])
     for index, label in sorted((result.get("clock_labels") or {}).items()):
         print("    clock %s -> %s" % (index, label))
+
+    mmio = decode_mmio()
+    if mmio is None:
+        line("MMIO snapshot", "absent (this runtime predates R1c)")
+    elif not mmio.get("present", True):
+        line("MMIO snapshot", "malformed: %s" % mmio["reason"])
+    else:
+        print("\nRead-only register snapshot taken by the launcher (R1c), "
+              "TLMM bank = firmware base + 0x100000:")
+        for entry in mmio["pins"]:
+            if not entry["read"]:
+                continue
+            print("  %-4s gpio%-3s CTL %#010x = %08x   IO %#010x = %08x"
+                  % (entry["slot"], entry["pin"], entry["ctl_addr"], entry["ctl"],
+                     entry["ctl_addr"] + 4, entry["io"]))
+            print("        mux=%d out=%d oe=%d drive(6..8)=%d pull(bit0)=%d"
+                  % (entry["mux"], entry["out_bit"], entry["oe_bit"],
+                     entry["drive_bits_6_8"], entry["pull_bit_0"]))
+        print("  GCC vote  %#010x = %08x   bits: core=%s core_2x=%s SE0=%s"
+              % (mmio["gcc"]["vote"]["addr"], mmio["gcc"]["vote"]["value"],
+                 mmio["gcc"]["vote_bits"]["wrap4_core"],
+                 mmio["gcc"]["vote_bits"]["wrap4_core_2x"],
+                 mmio["gcc"]["vote_bits"]["wrap4_se0"]))
+        print("  GCC halt %#010x = %08x      rcg  %#010x = %08x"
+              % (mmio["gcc"]["halt"]["addr"], mmio["gcc"]["halt"]["value"],
+                 mmio["gcc"]["rcg"]["addr"], mmio["gcc"]["rcg"]["value"]))
+        print("  (nothing above was written; these are loads only)")
     return 0
 
 

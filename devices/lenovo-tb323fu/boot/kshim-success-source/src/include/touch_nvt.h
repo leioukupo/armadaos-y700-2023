@@ -123,6 +123,60 @@ enum {
 
 #define KSHIM_NVT_DT_EXPORT_VERSION 2U
 
+/* --- R1c: read-only hardware snapshot ---------------------------------
+ * Round one proved what the firmware device tree *says*. The round that writes
+ * TLMM and GCC cells needs one more fact first: that the addresses transcribed
+ * in src/include/kaanapali_hw.h are cells this board answers on. Reading a
+ * TLMM CTL/IO pair or a GCC branch register has no side effect, so this round
+ * reads only -- no write, no barrier, no clock claim.
+ *
+ * collect() takes a reader instead of dereferencing itself so a host test can
+ * assert *which addresses were asked for*. That is the regression that matters
+ * here: on this board the pin bank is the firmware reg base plus 0x100000, and
+ * a probe aimed one megabyte low still reads back plausible-looking zeros.
+ */
+enum {
+    KSHIM_NVT_PIN_SLOT_RESET = 0,
+    KSHIM_NVT_PIN_SLOT_INT,
+    KSHIM_NVT_PIN_SLOT_MISO,
+    KSHIM_NVT_PIN_SLOT_MOSI,
+    KSHIM_NVT_PIN_SLOT_CLK,
+    KSHIM_NVT_PIN_SLOT_CS,
+    KSHIM_NVT_PIN_SLOT_COUNT
+};
+
+struct kshim_nvt_mmio {
+    bool collected;
+    uint32_t read_mask;                 /* bit i set when slot i was read      */
+    uint32_t pin[KSHIM_NVT_PIN_SLOT_COUNT];
+    uint64_t ctl_addr[KSHIM_NVT_PIN_SLOT_COUNT];   /* IO cell is ctl_addr + 4   */
+    uint32_t ctl[KSHIM_NVT_PIN_SLOT_COUNT];
+    uint32_t io[KSHIM_NVT_PIN_SLOT_COUNT];
+    uint64_t gcc_vote_addr;  uint32_t gcc_vote;    /* shared wrap4 vote reg     */
+    uint64_t gcc_halt_addr;  uint32_t gcc_halt;    /* this SE's branch status   */
+    uint64_t gcc_rcg_addr;   uint32_t gcc_rcg;     /* this SE's clk_src rcgr    */
+};
+
+typedef uint32_t (*kshim_nvt_mmio_reader)(uint64_t address, void *context);
+
+/* board may be NULL: the two control lines then come from the table instead of
+ * the device tree. Returns 0, or -EINVAL on a bad argument. */
+int kshim_nvt_mmio_collect(kshim_nvt_mmio_reader read, void *context,
+                           const struct kshim_nvt_board *board,
+                           struct kshim_nvt_mmio *out);
+void kshim_nvt_mmio_record(const struct kshim_nvt_mmio *snapshot);
+/* -ENODATA when no snapshot was taken, so a decoder can tell "round absent". */
+int kshim_nvt_mmio_snapshot(struct kshim_nvt_mmio *out);
+/* One fact per line, like the device-tree report; the console is silent on this
+ * board, but the boot log ring still gets it. */
+void kshim_nvt_mmio_report(const struct kshim_nvt_mmio *snapshot);
+
+/* Publishes /chosen:kshim,nvt-mmio-v<version>. A libfdt error is diagnostic
+ * only and must never stop the payload boot. */
+int kshim_nvt_mmio_export(void *fdt);
+
+#define KSHIM_NVT_MMIO_EXPORT_VERSION 1U
+
 /* Called from the round-one probe with whatever the parser produced. */
 void kshim_nvt_record(const struct kshim_nvt_board *board, int status);
 

@@ -8,6 +8,7 @@
  * interrupt and reset pins, and the GCC clock ids the bus names. Resolving those
  * ids to GCC register offsets is a separate, verified step.
  */
+#include <kaanapali_hw.h>
 #include <qcom_dt.h>
 #include <touch_nvt.h>
 
@@ -385,4 +386,115 @@ int kshim_nvt_export(void *fdt)
         }
     }
     return 0;
+}
+
+/* --- R1c: read-only hardware snapshot ---------------------------------
+ * Nothing below writes. The addresses come from src/include/kaanapali_hw.h,
+ * whose sources are named there; the pin *numbers* prefer the device tree and
+ * fall back to the table. The decoder for the published record is
+ * devices/lenovo-tb323fu/diagnostics/read_nvt_probe.py and mirrors the cell
+ * order documented at the export below.
+ */
+static struct kshim_nvt_mmio NvtMmio;
+
+int kshim_nvt_mmio_collect(kshim_nvt_mmio_reader read, void *context,
+                           const struct kshim_nvt_board *board,
+                           struct kshim_nvt_mmio *out)
+{
+    uint32_t pins[KSHIM_NVT_PIN_SLOT_COUNT] = {
+        KSHIM_G5_TOUCH_PIN_RESET, KSHIM_G5_TOUCH_PIN_INT, KSHIM_G5_TOUCH_PIN_MISO,
+        KSHIM_G5_TOUCH_PIN_MOSI, KSHIM_G5_TOUCH_PIN_CLK, KSHIM_G5_TOUCH_PIN_CS,
+    };
+    if (!read || !out) return -EINVAL;
+    memset(out, 0, sizeof(*out));
+    /* A panel variant can name different control lines; trust the tree over the
+     * table so we never claim to have read the cell of a pin this board lacks. */
+    if (board) {
+        if (board->reset_pin != KSHIM_NVT_NO_PIN) pins[KSHIM_NVT_PIN_SLOT_RESET] = board->reset_pin;
+        if (board->int_pin != KSHIM_NVT_NO_PIN) pins[KSHIM_NVT_PIN_SLOT_INT] = board->int_pin;
+    }
+    for (unsigned i = 0; i < KSHIM_NVT_PIN_SLOT_COUNT; ++i) {
+        if (!kshim_g5_tlmm_pin_valid(pins[i])) continue;
+        uint64_t ctl = kshim_g5_tlmm_ctl(pins[i]);
+        out->pin[i] = pins[i];
+        out->ctl_addr[i] = ctl;
+        out->ctl[i] = read(ctl, context);
+        out->io[i] = read(ctl + KSHIM_G5_TLMM_IO_OFF, context);
+        out->read_mask |= 1U << i;
+    }
+    out->gcc_vote_addr = KSHIM_G5_GCC_BASE + KSHIM_G5_GCC_WRAP4_VOTE_REG;
+    out->gcc_vote = read(out->gcc_vote_addr, context);
+    out->gcc_halt_addr = KSHIM_G5_GCC_BASE + KSHIM_G5_GCC_WRAP4_S0_HALT;
+    out->gcc_halt = read(out->gcc_halt_addr, context);
+    out->gcc_rcg_addr = KSHIM_G5_GCC_BASE + KSHIM_G5_GCC_WRAP4_S0_RCG;
+    out->gcc_rcg = read(out->gcc_rcg_addr, context);
+    out->collected = true;
+    return 0;
+}
+
+void kshim_nvt_mmio_record(const struct kshim_nvt_mmio *snapshot)
+{
+    if (!snapshot) return;
+    NvtMmio = *snapshot;
+}
+
+int kshim_nvt_mmio_snapshot(struct kshim_nvt_mmio *out)
+{
+    if (!NvtMmio.collected) return -ENODATA;
+    if (out) *out = NvtMmio;
+    return 0;
+}
+
+void kshim_nvt_mmio_report(const struct kshim_nvt_mmio *m)
+{
+    static const char *const slot_name[KSHIM_NVT_PIN_SLOT_COUNT] = {
+        "rst", "int", "miso", "mosi", "clk", "cs",
+    };
+    if (!m) return;
+    printf("nvt mmio mask=%x\n", m->read_mask);
+    for (unsigned i = 0; i < KSHIM_NVT_PIN_SLOT_COUNT; ++i)
+        if (m->read_mask & (1U << i))
+            printf("nvt mmio %s p%u ctl=%lx:%08x io=%08x\n", slot_name[i], m->pin[i],
+                   (unsigned long)m->ctl_addr[i], m->ctl[i], m->io[i]);
+    printf("nvt mmio vote=%lx:%08x halt=%lx:%08x\n", (unsigned long)m->gcc_vote_addr,
+           m->gcc_vote, (unsigned long)m->gcc_halt_addr, m->gcc_halt);
+    printf("nvt mmio rcg=%lx:%08x\n", (unsigned long)m->gcc_rcg_addr, m->gcc_rcg);
+}
+
+#define KSHIM_NVT_MMIO_CELLS (2U + KSHIM_NVT_PIN_SLOT_COUNT * 5U + 9U)
+
+int kshim_nvt_mmio_export(void *fdt)
+{
+    if (!NvtMmio.collected) return -ENODATA;
+    int chosen = fdt_path_offset(fdt, "/chosen");
+    if (chosen < 0) return chosen;
+
+    /* Cell order, frozen for v1 (append, never reorder):
+     *   0 version   1 read_mask
+     *   per slot i: ctl_addr HI, ctl_addr LO, pin, ctl, io
+     *   then gcc: vote_addr HI/LO + value, halt_addr HI/LO + value,
+     *             rcg_addr HI/LO + value
+     */
+    fdt32_t record[KSHIM_NVT_MMIO_CELLS];
+    unsigned at = 0;
+    record[at++] = cpu_to_fdt32(KSHIM_NVT_MMIO_EXPORT_VERSION);
+    record[at++] = cpu_to_fdt32(NvtMmio.read_mask);
+    for (unsigned i = 0; i < KSHIM_NVT_PIN_SLOT_COUNT; ++i) {
+        record[at++] = cpu_to_fdt32(hi32(NvtMmio.ctl_addr[i]));
+        record[at++] = cpu_to_fdt32(lo32(NvtMmio.ctl_addr[i]));
+        record[at++] = cpu_to_fdt32(NvtMmio.pin[i]);
+        record[at++] = cpu_to_fdt32(NvtMmio.ctl[i]);
+        record[at++] = cpu_to_fdt32(NvtMmio.io[i]);
+    }
+    record[at++] = cpu_to_fdt32(hi32(NvtMmio.gcc_vote_addr));
+    record[at++] = cpu_to_fdt32(lo32(NvtMmio.gcc_vote_addr));
+    record[at++] = cpu_to_fdt32(NvtMmio.gcc_vote);
+    record[at++] = cpu_to_fdt32(hi32(NvtMmio.gcc_halt_addr));
+    record[at++] = cpu_to_fdt32(lo32(NvtMmio.gcc_halt_addr));
+    record[at++] = cpu_to_fdt32(NvtMmio.gcc_halt);
+    record[at++] = cpu_to_fdt32(hi32(NvtMmio.gcc_rcg_addr));
+    record[at++] = cpu_to_fdt32(lo32(NvtMmio.gcc_rcg_addr));
+    record[at++] = cpu_to_fdt32(NvtMmio.gcc_rcg);
+    if (at != KSHIM_NVT_MMIO_CELLS) return -EINVAL;
+    return fdt_setprop(fdt, chosen, "kshim,nvt-mmio-v1", record, sizeof(record));
 }

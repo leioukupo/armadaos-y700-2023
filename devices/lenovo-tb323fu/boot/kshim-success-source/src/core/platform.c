@@ -442,6 +442,18 @@ static int touch_quiesce(void)
 /* Bring-up round one: describe the controller the firmware device tree names and
  * write nothing. The GCC clock ids printed here are the input the next round
  * needs before any serial engine is claimed. */
+#if CONFIG_KSHIM_TB323FU_NVT_HW_OBS
+/* The early MMU identity-maps [0, 0x80000000) as device-nGnRnE read/write, so
+ * the TLMM and GCC cells named by src/include/kaanapali_hw.h are reachable
+ * without adding a mapping. This reader only loads a word: no store, no
+ * barrier, no clock claim. */
+static uint32_t nvt_mmio_read(uint64_t address, void *context)
+{
+    (void)context;
+    return *(const volatile uint32_t *)(uintptr_t)address;
+}
+#endif
+
 static void nvt_probe_report(const struct kshim_resources *r)
 {
     struct kshim_nvt_board board;
@@ -451,6 +463,15 @@ static void nvt_probe_report(const struct kshim_resources *r)
     /* There is no console on this board: keep the facts for the /chosen export
      * that runs later, on the payload Linux device tree. */
     kshim_nvt_record(&board, status);
+#if CONFIG_KSHIM_TB323FU_NVT_HW_OBS
+    if (!status) {
+        struct kshim_nvt_mmio mmio;
+        if (kshim_nvt_mmio_collect(nvt_mmio_read, NULL, &board, &mmio) == 0) {
+            kshim_nvt_mmio_record(&mmio);
+            kshim_nvt_mmio_report(&mmio);
+        }
+    }
+#endif
 }
 #endif
 

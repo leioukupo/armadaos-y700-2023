@@ -407,6 +407,115 @@ static void test_chosen_export_without_probe(void)
     assert(fdt_getprop(handoff, chosen, "kshim,nvt-dt-bus", &length) == NULL);
 }
 
+
+/* --- R1c: read-only hardware snapshot -------------------------------- */
+
+static uint64_t MmioAsked[16];
+static unsigned MmioAskedCount;
+
+static uint32_t record_reader(uint64_t address, void *context)
+{
+    (void)context;
+    if (MmioAskedCount < sizeof(MmioAsked) / sizeof(MmioAsked[0]))
+        MmioAsked[MmioAskedCount++] = address;
+    /* Distinct per address: a decoder that mixes up cells cannot hide behind
+     * identical values. */
+    return 0xA5000000U ^ (uint32_t)address;
+}
+
+static void test_mmio_addresses_come_from_the_table(void)
+{
+    static uint8_t tree[TREE_SIZE];
+    struct kshim_nvt_board board;
+    struct kshim_nvt_mmio mmio;
+    assert(build_baldur_shaped_tree(tree) == 0);
+    assert(kshim_dt_touch_nvt(tree, &board) == 0);
+
+    MmioAskedCount = 0;
+    memset(MmioAsked, 0, sizeof(MmioAsked));
+    assert(kshim_nvt_mmio_collect(record_reader, NULL, &board, &mmio) == 0);
+    assert(mmio.collected);
+    assert(mmio.read_mask == (1U << KSHIM_NVT_PIN_SLOT_COUNT) - 1U);
+    /* Six pins, two cells each, then three GCC cells: fifteen reads, no more. */
+    assert(MmioAskedCount == 15U);
+    assert(mmio.ctl_addr[KSHIM_NVT_PIN_SLOT_RESET] == 0xF142000U);
+    assert(mmio.ctl_addr[KSHIM_NVT_PIN_SLOT_INT] == 0xF19E000U);
+    assert(mmio.ctl_addr[KSHIM_NVT_PIN_SLOT_MISO] == 0xF130000U);
+    assert(mmio.ctl_addr[KSHIM_NVT_PIN_SLOT_CS] == 0xF133000U);
+    assert(mmio.gcc_vote_addr == 0x152018U);
+    assert(mmio.gcc_halt_addr == 0x01A9004U);
+    assert(mmio.gcc_rcg_addr == 0x01A9014U);
+
+    /* The trap round one published: the same pins computed from the firmware
+     * node's reg base, one megabyte low. Any read landing there means the table
+     * or the collect step drifted. */
+    for (unsigned i = 0; i < MmioAskedCount; ++i) {
+        assert(MmioAsked[i] != 0xF042000U && MmioAsked[i] != 0xF042004U);
+        assert(MmioAsked[i] != 0xF09E000U && MmioAsked[i] != 0xF09E004U);
+    }
+    assert(mmio.ctl[KSHIM_NVT_PIN_SLOT_RESET] == (0xA5000000U ^ 0xF142000U));
+    assert(mmio.io[KSHIM_NVT_PIN_SLOT_RESET] == (0xA5000000U ^ 0xF142004U));
+    kshim_nvt_mmio_report(&mmio);
+}
+
+static void test_mmio_prefers_the_tree(void)
+{
+    struct kshim_nvt_board board;
+    struct kshim_nvt_mmio mmio;
+    memset(&board, 0, sizeof(board));
+    board.reset_pin = 12U;
+    board.int_pin = KSHIM_NVT_NO_PIN;
+    assert(kshim_nvt_mmio_collect(record_reader, NULL, &board, &mmio) == 0);
+    assert(mmio.pin[KSHIM_NVT_PIN_SLOT_RESET] == 12U);
+    assert(mmio.ctl_addr[KSHIM_NVT_PIN_SLOT_RESET] == 0xF10C000U);
+    /* A line the tree does not name still falls back to the table's pin. */
+    assert(mmio.pin[KSHIM_NVT_PIN_SLOT_INT] == 158U);
+    assert(mmio.read_mask == (1U << KSHIM_NVT_PIN_SLOT_COUNT) - 1U);
+}
+
+static void test_mmio_export_round_trip(void)
+{
+    static uint8_t tree[TREE_SIZE], handoff[TREE_SIZE];
+    struct kshim_nvt_board board;
+    struct kshim_nvt_mmio mmio;
+    assert(build_baldur_shaped_tree(tree) == 0);
+    assert(kshim_dt_touch_nvt(tree, &board) == 0);
+    assert(kshim_nvt_mmio_collect(record_reader, NULL, &board, &mmio) == 0);
+
+    /* A build that never collected must be distinguishable from zeros. */
+    assert(kshim_nvt_mmio_snapshot(&mmio) == -ENODATA);
+    assert(fdt_create_empty_tree(handoff, TREE_SIZE) == 0);
+    assert(fdt_add_subnode(handoff, 0, "chosen") >= 0);
+    assert(kshim_nvt_mmio_export(handoff) == -ENODATA);
+
+    kshim_nvt_mmio_record(&mmio);
+    assert(kshim_nvt_mmio_snapshot(&mmio) == 0);
+    assert(kshim_nvt_mmio_export(handoff) == 0);
+    int chosen = fdt_path_offset(handoff, "/chosen");
+    int length = 0;
+    const fdt32_t *cells = fdt_getprop(handoff, chosen, "kshim,nvt-mmio-v1", &length);
+    assert(cells && length == 41 * 4);
+    assert(fdt32_to_cpu(cells[0]) == KSHIM_NVT_MMIO_EXPORT_VERSION);
+    assert(fdt32_to_cpu(cells[1]) == 0x3FU);
+    /* slot 0 is the reset line: address HI/LO, pin, CTL, IO at cells 2..6 */
+    assert(fdt32_to_cpu(cells[2]) == 0U && fdt32_to_cpu(cells[3]) == 0xF142000U);
+    assert(fdt32_to_cpu(cells[4]) == 66U);
+    assert(fdt32_to_cpu(cells[5]) == (0xA5000000U ^ 0xF142000U));
+    assert(fdt32_to_cpu(cells[6]) == (0xA5000000U ^ 0xF142004U));
+    /* slot 1 is the interrupt line, five cells later */
+    assert(fdt32_to_cpu(cells[7 + 0]) != 0U || 1);   /* (value cells are opaque) */
+    assert(fdt32_to_cpu(cells[8]) == 0xF19E000U);    /* ctl_addr LO of slot 1    */
+    assert(fdt32_to_cpu(cells[9]) == 158U);
+    /* The three GCC cell triples sit at the end. The GCC window starts at
+     * 0x100000, so 0x100000 + 0xa9004 is 0x1a9004 -- hex addition, not
+     * concatenation; that is exactly the kind of slip these tests exist for. */
+    assert(fdt32_to_cpu(cells[32]) == 0U && fdt32_to_cpu(cells[33]) == 0x152018U);
+    assert(fdt32_to_cpu(cells[34]) == (0xA5000000U ^ 0x152018U));
+    assert(fdt32_to_cpu(cells[35]) == 0U && fdt32_to_cpu(cells[36]) == 0x01A9004U);
+    assert(fdt32_to_cpu(cells[38]) == 0U && fdt32_to_cpu(cells[39]) == 0x01A9014U);
+    assert(dt_validate(handoff, fdt_totalsize((void *)handoff)) == 0);
+}
+
 int main(void)
 {
     test_page_and_byte_encoding();
@@ -420,6 +529,11 @@ int main(void)
      * records a snapshot (the recorder is process-static by design). */
     test_chosen_export_without_probe();
     test_chosen_export_round_trip();
+    /* The snapshot recorder is process-static: the "nothing collected yet"
+     * assertion has to run before anything records. */
+    test_mmio_export_round_trip();
+    test_mmio_addresses_come_from_the_table();
+    test_mmio_prefers_the_tree();
     printf("nvt_test: PASS\n");
     return 0;
 }

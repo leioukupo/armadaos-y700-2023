@@ -186,6 +186,20 @@ menu "Touch input"
           GCC clock ids the firmware device tree names, and touch nothing else.
           The SM8850P GCC register map is not transcribed yet, so claiming those
           clocks is a boot-hanging risk until it is verified.
+
+    config KSHIM_TB323FU_NVT_HW_OBS
+        bool "Novatek: read back the TLMM/GCC cells the kaanapali table names"
+        depends on KSHIM_TOUCH_NVT_PROBE_ONLY
+        default n
+        help
+          Round one and a half: read, never write, the TLMM CTL/IO pair of the
+          panel's pins and the QUPv4 wrap4 serial-engine-0 branch/rcg cells, and
+          publish the values in /chosen. This is the check that the addresses
+          transcribed into src/include/kaanapali_hw.h are the cells the board
+          actually answers on -- the firmware device tree's TLMM base is 1 MiB
+          below the pin bank -- and whether the boot loader already has the
+          serial engine clocked. Either answer removes a guess from the round
+          that writes.
 endmenu
 
 menu "Multicore"

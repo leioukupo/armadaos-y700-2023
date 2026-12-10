@@ -17,6 +17,9 @@ CONFIG_KSHIM_TOUCH=y
 CONFIG_KSHIM_TOUCH_ST_FTM5=y
 CONFIG_KSHIM_TOUCH_NVT_SPI=y
 CONFIG_KSHIM_TOUCH_NVT_PROBE_ONLY=y
+# R1c: read (never write) the TLMM/GCC cells named by src/include/kaanapali_hw.h
+# and publish them in /chosen, so the round that writes starts from measurement.
+CONFIG_KSHIM_TB323FU_NVT_HW_OBS=y
 # CONFIG_KSHIM_SMP is not set
 # CONFIG_KSHIM_UEFI_TEST_MENU is not set
 # CONFIG_ENABLE_BANNER is not set
