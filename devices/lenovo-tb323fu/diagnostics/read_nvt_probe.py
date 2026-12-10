@@ -241,6 +241,11 @@ SE_OBS_NAMES = {
     0x0640: "s_irq", 0x0800: "tx_fifo", 0x0804: "rx_fifo",
 }
 SE_OBS_FLAGS = ["clock_claimed_by_us", "branch_running_at_read", "no_reads", "bad_se"]
+# GENI_FW_REVISION_RO bits 15:8 = the protocol this SE's microcode is loaded
+# for. Values are upstream include/linux/soc/qcom/geni-se.h `enum
+# geni_se_protocol_type`, and CrDK's QUPV3_SE_TYPE agrees with them exactly.
+SE_PROTOCOLS = {0: "none", 1: "SPI", 2: "UART", 3: "I2C", 4: "I3C",
+                5: "SPI_SLAVE", 255: "unconfigured (an SE image would have to be loaded)"}
 
 
 def decode_se_obs():
@@ -464,11 +469,16 @@ def main():
         for entry in se_obs["entries"]:
             note = ""
             if entry["offset"] == 0x68:
-                note = "  protocol=%u%s" % ((entry["value"] >> 8) & 0xFF,
-                                            " (QUPv3 family)" if ((entry["value"] >> 8) & 0xFF) == 3 else "")
+                proto = (entry["value"] >> 8) & 0xFF
+                note = "  protocol=%u (%s), fw=%#x" % (
+                    proto, SE_PROTOCOLS.get(proto, "unknown"), entry["value"] & 0xFF)
             elif entry["offset"] == 0x258:
-                note = "  %s" % ("DMA attached -- PIO path must detach it first"
-                                 if entry["value"] & 1 else "FIFO/PIO mode")
+                note = "  %s" % ("DMA mode is ON -- upstream geni_se_io_set_mode() "
+                                 "clears this bit before any FIFO/PIO transfer"
+                                 if entry["value"] & 1 else "FIFO/PIO mode selected")
+            elif entry["offset"] == 0x64:
+                note = "  %s" % ("FIFO_IF_DISABLE set -- expected while DMA mode is on"
+                                 if entry["value"] & 1 else "FIFO interface enabled")
             elif entry["offset"] in (0x604, 0x634):
                 note = "  %s" % ("idle" if entry["value"] == 0 else "COMMAND STILL RUNNING?")
             elif entry["offset"] == 0x804:
