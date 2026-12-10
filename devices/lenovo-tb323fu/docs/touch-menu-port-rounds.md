@@ -29,6 +29,7 @@ Android 侧 adb 复核（`HA2PT55G`）：`ro.boot.verifiedbootstate=green`、
 | R0.7b-3b | 2026-12-10 | **层3b（构料等同的 R1a-obs `e42736a6…`）上机**：自研 runtime 是否即插即用 + 拿触摸事实 | runtime `e42736a6…` → 镜像 `3f9bcb61…`（容器 `4e304c15…`） | 只写 `boot_a`（`boot_b` 仍 `88bb20d1…`） | 写入/读回一致（`ab258f99 → 3f9bcb61`）；重启 **80 秒自动回到 ArmadaOS**（磁盘引导走通）；`/chosen` 里出现 `kshim,nvt-dt-v1`/`-bus`/`-clock-0`，解码器与原始 hexdump 交叉验证一致 | **PASS：自研 runtime 是出厂 runtime 的即插即用替身（这次有证据）** | |
 | R1a-事实 | 2026-12-10 | 启动器眼中的**固件 DT** 触摸事实（首次实测） | — | 只读 | SE=`0x1a80000+0x4000`；bus compatible=`qcom,spi-geni`（Linux 侧是 `qcom,geni-spi`）；`pen-support`=真；reset=`gpio66 @ 0xf042004` ⇒ **固件里 TLMM 基址是 `0xf000000`，不是 Linux 侧的 `0xf100000`**；GCC=`0x100000+0x1f4200`；clocks=`[128]` 且名字是 `se-clk`（Linux 侧是 se=132 / ahb=133） | 已取到，见下条缺口 | |
 | R1a-缺口 | 2026-12-10 | 解析器三处与固件 DT 对不上（R1b 之前必须修） | — | — | ① `spi-max-frequency` 在**父节点**（`tb323fu_android_touch.c` 早就知道并就地改 19.2M→4.8M），而 `touch_nvt.c` 只查子节点 ⇒ 上报 0 Hz；② 固件节点没有 `irq-gpios` ⇒ 上报 `int=none`（**当时推断错了**：`3eb91a92` 切出节点后确认固件用 `novatek,irq-gpio`，脚是 158，一直在那里）；③ pinctrl 解析出 `[66, 66]` 重复且没抓到 int 脚（Linux 侧是 158） | 待修（R1a-fix） |
+| R0.7b-3b-确认 | 2026-12-10 | 层3b 的两条红线由用户实机判定 | — | 只读 | 用户回报：**启动器菜单正常显示**（自研 runtime 的 LVGL 菜单在真机渲染出来了，不只是默认项走通）、**Android 触屏照旧**（`CONFIG_KSHIM_TB323FU_ANDROID_TOUCH_4M8=y` 生效且没回归）；Android 侧自查 `verifiedbootstate=green`、`flash.locked=1`、`slot_suffix=_a`，`su` 上下文 `u:r:magisk:s0`；两侧都读到 `boot_a`=`3f9bcb61…`（= 层3b 候选，无漂移）、`boot_b`=`88bb20d1…`（未动） | **PASS（层3b 全面成立）** | |
 | R1a-fix | 2026-12-10 | 解析器改按**固件命名**读事实，观测记录升 v2（离线 + 预置，未刷） | runtime `54d0ff80d355fa3eaec19e8dc87037dbf11a91c1ae2f8371074f204ce84fdf0c` → 镜像 `boot_a-r1afix.img` = `a7dbca0b39329269e9ab4212da9dbb4588a6dfe6ee8e6063c0c13a6646a90381`（容器 `d3bd720c…`） | 不写（板上仍是层3b `3f9bcb61…`，已复核无漂移） | **三处缺口的根因都是一条**：解析器假设 Linux 侧命名。① 中断：固件写 `novatek,irq-gpio=<…0x9e 0x2001>`（**gpio158 一直都在**，不是要从 `interrupts`/pinctrl 找），层3b 只查 `irq-gpios` 才报 `int=none`；② `spi-max-frequency` 只在 SE 节点（19.2M），现在父子各读一格并记生效值；③ `[66,66]` 是 `tp_reset_gpio` 这个 state 把 `mux{}`+`config{}` 拆开、两处都写 `gpio66`，按 state 子树遍历（`fdt_first_subnode` 递归、深度≤3，不再顺 `fdt_next_node` 扫到兄弟 state）+ 按引脚去重。顺手补 R1b/R2 要的既有事实：TLMM base `0xf000000`/217 脚、`novatek-mp-criteria-609F` 的 X_Channel=30 Y_Channel=48 IC_*_CFG_SIZE=30/48。`/chosen` 记录追加 11 格→**40 格 v2**（`kshim,nvt-dt-v2`，v1 的 29 格顺序不动），解码器先试 v2 再退 v1，**已拿板上现存 v1 实测解出**（version 1 / se 0x1a80000+0x4000 / rst 66 @ 0xf042004 / 128:se-clk）。闸门：`build/r1afix` 4 MiB+0 未决符号+5 个 `*:BOOL=OFF`；**新增 `boot/runtime-feature-diff.py`**，19 项特征与出厂 `TB323FU.bin` 逐项相等（缺项 0、新增 0）；`boot-shim-swap.py` I1–I5 全 true，`verify` 对板上层3b 镜像 `structural_equivalent=true`、槽外逐字节相同 | 离线 PASS / 上机 PENDING | `e17cf67b` |
 
 ### 固件 DT 的真实触摸节点（从 EDL 回读的 `dtbo_a.bin` 切出来，已确认缺口成因）
@@ -127,6 +128,12 @@ clocks 只有一个时也要完整记录（实测固件里是 `128:se-clk`）。
 
 ## R0.7b 备好待选的可刷镜像（都在 comfyui `/srv/y700/g5/artifacts/`，闸门 I1–I5 全 true）
 
+**当前待刷（层4 = R1a-fix，已预置未写）**：comfyui `/srv/y700/g5/artifacts/boot_a-r1afix.img` =
+`a7dbca0b39329269e9ab4212da9dbb4588a6dfe6ee8e6063c0c13a6646a90381`（容器 `d3bd720c…`，runtime
+`54d0ff80…`）；已同时预置到平板 Android `/data/local/tmp/boot_a-r1afix.img` 与
+ArmadaOS `/home/armada/boot_a-r1afix.img`，两处回读 sha 都与候选一致（Android 用 adb push，
+96 MiB / 0.44 s；ArmadaOS 用 gzip 流式，约 16.6 MB —— **别用裸 scp，Wi-Fi 上会把会话搞挂**）。
+
 | 层 | 换入的 runtime | 输出镜像 sha256 | 解压后容器 sha256 |
 |---|---|---|---|
 | 1 闸门同物 | `086fba1d…`（出厂原样） | `ab258f99c540358888f6c32591eefe900c0a734c025fd7eaafef06ebda163b7f` | `f87ac29c…`（与板上正在跑的那份**逐字节相同**） |
@@ -196,6 +203,7 @@ clocks 只有一个时也要完整记录（实测固件里是 `128:se-clk`）。
 | 项 | 位置 | sha256 |
 |---|---|---|
 | 板内即时回滚件（Android root 可达） | 平板 `/data/local/tmp/boot_a-identity.img`（层1 `ab258f99…`） | `ab258f99c540358888f6c32591eefe900c0a734c025fd7eaafef06ebda163b7f` |
+| **当前正在跑的这份**（层3b，刷层4 失败时立即还原） | 平板 Android `/data/local/tmp/boot_a-r1aobs-disk.img`、ArmadaOS `/home/armada/boot_a-r1aobs-disk.img`；comfyui `/srv/y700/g5/artifacts/boot_a-r1aobs-disk.img` | `3f9bcb61c3e99496007d70396171388bb5aa556b389d9cfb0b84b92d336f0023` |
 | 板内即时回滚件（ArmadaOS 侧） | 平板 `/home/armada/pre-live-boot_a.img`、`/home/armada/boot_a-identity.img` | `88bb20d1…` / `ab258f99…` |
 | 写入前的 `boot_a`（板上一份，立即回滚用） | 平板 `/home/armada/pre-live-boot_a.img` | `88bb20d165ddeac98511d2783af8df7c731f5f4e20015d96d8ef12e2fa3550a7` |
 | 写入前的 `boot_a`（= 当前正在跑的那份） | 开发容器 `/root/y700-backups/boot_a-stock.img`；comfyui `/srv/y700/g5/r07a/inputs/installed-boot_a.img`（另有 `boot_a-installed.img` 同内容）；平板自身 `/tmp/boot_a-installed.img` | `88bb20d165ddeac98511d2783af8df7c731f5f4e20015d96d8ef12e2fa3550a7` |
