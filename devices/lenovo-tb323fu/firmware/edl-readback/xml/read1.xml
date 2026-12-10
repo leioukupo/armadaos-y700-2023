@@ -1,0 +1,12 @@
+<?xml version="1.0" ?>
+<data>
+<read SECTOR_SIZE_IN_BYTES="4096" filename="xbl_a.bin" label="xbl_a" physical_partition_number="1" start_sector="6" num_partition_sectors="896"/>
+<read SECTOR_SIZE_IN_BYTES="4096" filename="xbl_config_a.bin" label="xbl_config_a" physical_partition_number="1" start_sector="902" num_partition_sectors="115"/>
+<read SECTOR_SIZE_IN_BYTES="4096" filename="multiimgqti_a.bin" label="multiimgqti_a" physical_partition_number="1" start_sector="1017" num_partition_sectors="8"/>
+<read SECTOR_SIZE_IN_BYTES="4096" filename="multiimgoem_a.bin" label="multiimgoem_a" physical_partition_number="1" start_sector="1025" num_partition_sectors="8"/>
+<read SECTOR_SIZE_IN_BYTES="4096" filename="apdp.bin" label="apdp" physical_partition_number="1" start_sector="1033" num_partition_sectors="64"/>
+<read SECTOR_SIZE_IN_BYTES="4096" filename="tme_seq_patch_a.bin" label="tme_seq_patch_a" physical_partition_number="1" start_sector="1097" num_partition_sectors="2"/>
+<read SECTOR_SIZE_IN_BYTES="4096" filename="tme_fw_a.bin" label="tme_fw_a" physical_partition_number="1" start_sector="1099" num_partition_sectors="256"/>
+<read SECTOR_SIZE_IN_BYTES="4096" filename="tme_config_a.bin" label="tme_config_a" physical_partition_number="1" start_sector="1355" num_partition_sectors="32"/>
+<read SECTOR_SIZE_IN_BYTES="4096" filename="xbl_ac_config_a.bin" label="xbl_ac_config_a" physical_partition_number="1" start_sector="1387" num_partition_sectors="32"/>
+</data>

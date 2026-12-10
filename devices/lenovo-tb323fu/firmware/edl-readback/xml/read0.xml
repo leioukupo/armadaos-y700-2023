@@ -1,0 +1,17 @@
+<?xml version="1.0" ?>
+<data>
+<read SECTOR_SIZE_IN_BYTES="4096" filename="oemowninfo.bin" label="oemowninfo" physical_partition_number="0" start_sector="6" num_partition_sectors="256"/>
+<read SECTOR_SIZE_IN_BYTES="4096" filename="ssd.bin" label="ssd" physical_partition_number="0" start_sector="262" num_partition_sectors="2"/>
+<read SECTOR_SIZE_IN_BYTES="4096" filename="persist.bin" label="persist" physical_partition_number="0" start_sector="264" num_partition_sectors="8192"/>
+<read SECTOR_SIZE_IN_BYTES="4096" filename="misc.bin" label="misc" physical_partition_number="0" start_sector="8456" num_partition_sectors="256"/>
+<read SECTOR_SIZE_IN_BYTES="4096" filename="keystore.bin" label="keystore" physical_partition_number="0" start_sector="8712" num_partition_sectors="128"/>
+<read SECTOR_SIZE_IN_BYTES="4096" filename="frp.bin" label="frp" physical_partition_number="0" start_sector="8840" num_partition_sectors="128"/>
+<read SECTOR_SIZE_IN_BYTES="4096" filename="super.bin" label="super" physical_partition_number="0" start_sector="8968" num_partition_sectors="5242880"/>
+<read SECTOR_SIZE_IN_BYTES="4096" filename="vbmeta_system_a.bin" label="vbmeta_system_a" physical_partition_number="0" start_sector="5251848" num_partition_sectors="16"/>
+<read SECTOR_SIZE_IN_BYTES="4096" filename="vbmeta_system_b.bin" label="vbmeta_system_b" physical_partition_number="0" start_sector="5251864" num_partition_sectors="16"/>
+<read SECTOR_SIZE_IN_BYTES="4096" filename="metadata.bin" label="metadata" physical_partition_number="0" start_sector="5251880" num_partition_sectors="16384"/>
+<read SECTOR_SIZE_IN_BYTES="4096" filename="rawdump.bin" label="rawdump" physical_partition_number="0" start_sector="5268264" num_partition_sectors="131072"/>
+<read SECTOR_SIZE_IN_BYTES="4096" filename="dataext_a.bin" label="dataext_a" physical_partition_number="0" start_sector="5399336" num_partition_sectors="131072"/>
+<read SECTOR_SIZE_IN_BYTES="4096" filename="dataext_b.bin" label="dataext_b" physical_partition_number="0" start_sector="5530408" num_partition_sectors="131072"/>
+<read SECTOR_SIZE_IN_BYTES="4096" filename="userdata.bin" label="userdata" physical_partition_number="0" start_sector="5661480" num_partition_sectors="118209747"/>
+</data>

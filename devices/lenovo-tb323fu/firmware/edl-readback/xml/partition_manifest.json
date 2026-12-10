@@ -1,0 +1,1262 @@
+[
+ {
+  "lun": 0,
+  "label": "oemowninfo",
+  "start_sector": 6,
+  "sectors": 256,
+  "sector_size": 4096,
+  "bytes": 1048576,
+  "backup": "dumped"
+ },
+ {
+  "lun": 0,
+  "label": "ssd",
+  "start_sector": 262,
+  "sectors": 2,
+  "sector_size": 4096,
+  "bytes": 8192,
+  "backup": "dumped"
+ },
+ {
+  "lun": 0,
+  "label": "persist",
+  "start_sector": 264,
+  "sectors": 8192,
+  "sector_size": 4096,
+  "bytes": 33554432,
+  "backup": "dumped"
+ },
+ {
+  "lun": 0,
+  "label": "misc",
+  "start_sector": 8456,
+  "sectors": 256,
+  "sector_size": 4096,
+  "bytes": 1048576,
+  "backup": "dumped"
+ },
+ {
+  "lun": 0,
+  "label": "keystore",
+  "start_sector": 8712,
+  "sectors": 128,
+  "sector_size": 4096,
+  "bytes": 524288,
+  "backup": "dumped"
+ },
+ {
+  "lun": 0,
+  "label": "frp",
+  "start_sector": 8840,
+  "sectors": 128,
+  "sector_size": 4096,
+  "bytes": 524288,
+  "backup": "dumped"
+ },
+ {
+  "lun": 0,
+  "label": "super",
+  "start_sector": 8968,
+  "sectors": 5242880,
+  "sector_size": 4096,
+  "bytes": 21474836480,
+  "backup": "dumped"
+ },
+ {
+  "lun": 0,
+  "label": "vbmeta_system_a",
+  "start_sector": 5251848,
+  "sectors": 16,
+  "sector_size": 4096,
+  "bytes": 65536,
+  "backup": "dumped"
+ },
+ {
+  "lun": 0,
+  "label": "vbmeta_system_b",
+  "start_sector": 5251864,
+  "sectors": 16,
+  "sector_size": 4096,
+  "bytes": 65536,
+  "backup": "dumped"
+ },
+ {
+  "lun": 0,
+  "label": "metadata",
+  "start_sector": 5251880,
+  "sectors": 16384,
+  "sector_size": 4096,
+  "bytes": 67108864,
+  "backup": "dumped"
+ },
+ {
+  "lun": 0,
+  "label": "rawdump",
+  "start_sector": 5268264,
+  "sectors": 131072,
+  "sector_size": 4096,
+  "bytes": 536870912,
+  "backup": "dumped"
+ },
+ {
+  "lun": 0,
+  "label": "dataext_a",
+  "start_sector": 5399336,
+  "sectors": 131072,
+  "sector_size": 4096,
+  "bytes": 536870912,
+  "backup": "dumped"
+ },
+ {
+  "lun": 0,
+  "label": "dataext_b",
+  "start_sector": 5530408,
+  "sectors": 131072,
+  "sector_size": 4096,
+  "bytes": 536870912,
+  "backup": "dumped"
+ },
+ {
+  "lun": 0,
+  "label": "userdata",
+  "start_sector": 5661480,
+  "sectors": 118209747,
+  "sector_size": 4096,
+  "bytes": 484187123712,
+  "backup": "skipped"
+ },
+ {
+  "lun": 1,
+  "label": "xbl_a",
+  "start_sector": 6,
+  "sectors": 896,
+  "sector_size": 4096,
+  "bytes": 3670016,
+  "backup": "dumped"
+ },
+ {
+  "lun": 1,
+  "label": "xbl_config_a",
+  "start_sector": 902,
+  "sectors": 115,
+  "sector_size": 4096,
+  "bytes": 471040,
+  "backup": "dumped"
+ },
+ {
+  "lun": 1,
+  "label": "multiimgqti_a",
+  "start_sector": 1017,
+  "sectors": 8,
+  "sector_size": 4096,
+  "bytes": 32768,
+  "backup": "dumped"
+ },
+ {
+  "lun": 1,
+  "label": "multiimgoem_a",
+  "start_sector": 1025,
+  "sectors": 8,
+  "sector_size": 4096,
+  "bytes": 32768,
+  "backup": "dumped"
+ },
+ {
+  "lun": 1,
+  "label": "apdp",
+  "start_sector": 1033,
+  "sectors": 64,
+  "sector_size": 4096,
+  "bytes": 262144,
+  "backup": "dumped"
+ },
+ {
+  "lun": 1,
+  "label": "tme_seq_patch_a",
+  "start_sector": 1097,
+  "sectors": 2,
+  "sector_size": 4096,
+  "bytes": 8192,
+  "backup": "dumped"
+ },
+ {
+  "lun": 1,
+  "label": "tme_fw_a",
+  "start_sector": 1099,
+  "sectors": 256,
+  "sector_size": 4096,
+  "bytes": 1048576,
+  "backup": "dumped"
+ },
+ {
+  "lun": 1,
+  "label": "tme_config_a",
+  "start_sector": 1355,
+  "sectors": 32,
+  "sector_size": 4096,
+  "bytes": 131072,
+  "backup": "dumped"
+ },
+ {
+  "lun": 1,
+  "label": "xbl_ac_config_a",
+  "start_sector": 1387,
+  "sectors": 32,
+  "sector_size": 4096,
+  "bytes": 131072,
+  "backup": "dumped"
+ },
+ {
+  "lun": 2,
+  "label": "xbl_b",
+  "start_sector": 6,
+  "sectors": 896,
+  "sector_size": 4096,
+  "bytes": 3670016,
+  "backup": "dumped"
+ },
+ {
+  "lun": 2,
+  "label": "xbl_config_b",
+  "start_sector": 902,
+  "sectors": 115,
+  "sector_size": 4096,
+  "bytes": 471040,
+  "backup": "dumped"
+ },
+ {
+  "lun": 2,
+  "label": "multiimgqti_b",
+  "start_sector": 1017,
+  "sectors": 8,
+  "sector_size": 4096,
+  "bytes": 32768,
+  "backup": "dumped"
+ },
+ {
+  "lun": 2,
+  "label": "multiimgoem_b",
+  "start_sector": 1025,
+  "sectors": 8,
+  "sector_size": 4096,
+  "bytes": 32768,
+  "backup": "dumped"
+ },
+ {
+  "lun": 2,
+  "label": "apdpb",
+  "start_sector": 1033,
+  "sectors": 64,
+  "sector_size": 4096,
+  "bytes": 262144,
+  "backup": "dumped"
+ },
+ {
+  "lun": 2,
+  "label": "tme_seq_patch_b",
+  "start_sector": 1097,
+  "sectors": 2,
+  "sector_size": 4096,
+  "bytes": 8192,
+  "backup": "dumped"
+ },
+ {
+  "lun": 2,
+  "label": "tme_fw_b",
+  "start_sector": 1099,
+  "sectors": 256,
+  "sector_size": 4096,
+  "bytes": 1048576,
+  "backup": "dumped"
+ },
+ {
+  "lun": 2,
+  "label": "tme_config_b",
+  "start_sector": 1355,
+  "sectors": 32,
+  "sector_size": 4096,
+  "bytes": 131072,
+  "backup": "dumped"
+ },
+ {
+  "lun": 2,
+  "label": "xbl_ac_config_b",
+  "start_sector": 1387,
+  "sectors": 32,
+  "sector_size": 4096,
+  "bytes": 131072,
+  "backup": "dumped"
+ },
+ {
+  "lun": 3,
+  "label": "ALIGN_TO_128K_1",
+  "start_sector": 6,
+  "sectors": 26,
+  "sector_size": 4096,
+  "bytes": 106496,
+  "backup": "dumped"
+ },
+ {
+  "lun": 3,
+  "label": "cdt",
+  "start_sector": 32,
+  "sectors": 32,
+  "sector_size": 4096,
+  "bytes": 131072,
+  "backup": "dumped"
+ },
+ {
+  "lun": 3,
+  "label": "ddr",
+  "start_sector": 64,
+  "sectors": 256,
+  "sector_size": 4096,
+  "bytes": 1048576,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "uefi_a",
+  "start_sector": 6,
+  "sectors": 1280,
+  "sector_size": 4096,
+  "bytes": 5242880,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "aop_a",
+  "start_sector": 1286,
+  "sectors": 128,
+  "sector_size": 4096,
+  "bytes": 524288,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "aop_config_a",
+  "start_sector": 1414,
+  "sectors": 128,
+  "sector_size": 4096,
+  "bytes": 524288,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "tz_a",
+  "start_sector": 1542,
+  "sectors": 2048,
+  "sector_size": 4096,
+  "bytes": 8388608,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "hyp_a",
+  "start_sector": 3590,
+  "sectors": 2048,
+  "sector_size": 4096,
+  "bytes": 8388608,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "modem_a",
+  "start_sector": 5638,
+  "sectors": 89600,
+  "sector_size": 4096,
+  "bytes": 367001600,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "bluetooth_a",
+  "start_sector": 95238,
+  "sectors": 2048,
+  "sector_size": 4096,
+  "bytes": 8388608,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "abl_a",
+  "start_sector": 97286,
+  "sectors": 256,
+  "sector_size": 4096,
+  "bytes": 1048576,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "dsp_a",
+  "start_sector": 97542,
+  "sectors": 18944,
+  "sector_size": 4096,
+  "bytes": 77594624,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "keymaster_a",
+  "start_sector": 116486,
+  "sectors": 2560,
+  "sector_size": 4096,
+  "bytes": 10485760,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "spuservice_a",
+  "start_sector": 119046,
+  "sectors": 32,
+  "sector_size": 4096,
+  "bytes": 131072,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "boot_a",
+  "start_sector": 119078,
+  "sectors": 24576,
+  "sector_size": 4096,
+  "bytes": 100663296,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "devcfg_a",
+  "start_sector": 143654,
+  "sectors": 32,
+  "sector_size": 4096,
+  "bytes": 131072,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "qupfw_a",
+  "start_sector": 143686,
+  "sectors": 20,
+  "sector_size": 4096,
+  "bytes": 81920,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "vbmeta_a",
+  "start_sector": 143706,
+  "sectors": 16,
+  "sector_size": 4096,
+  "bytes": 65536,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "dtbo_a",
+  "start_sector": 143722,
+  "sectors": 18432,
+  "sector_size": 4096,
+  "bytes": 75497472,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "uefisecapp_a",
+  "start_sector": 162154,
+  "sectors": 512,
+  "sector_size": 4096,
+  "bytes": 2097152,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "imagefv_a",
+  "start_sector": 162666,
+  "sectors": 512,
+  "sector_size": 4096,
+  "bytes": 2097152,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "shrm_a",
+  "start_sector": 163178,
+  "sectors": 64,
+  "sector_size": 4096,
+  "bytes": 262144,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "vm-bootsys_a",
+  "start_sector": 163242,
+  "sectors": 137500,
+  "sector_size": 4096,
+  "bytes": 563200000,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "qtvm_dtbo_a",
+  "start_sector": 300742,
+  "sectors": 1280,
+  "sector_size": 4096,
+  "bytes": 5242880,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "cpucp_a",
+  "start_sector": 302022,
+  "sectors": 256,
+  "sector_size": 4096,
+  "bytes": 1048576,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "featenabler_a",
+  "start_sector": 302278,
+  "sectors": 32,
+  "sector_size": 4096,
+  "bytes": 131072,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "vendor_boot_a",
+  "start_sector": 302310,
+  "sectors": 24576,
+  "sector_size": 4096,
+  "bytes": 100663296,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "qmcs",
+  "start_sector": 326886,
+  "sectors": 7680,
+  "sector_size": 4096,
+  "bytes": 31457280,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "qweslicstore_a",
+  "start_sector": 334566,
+  "sectors": 64,
+  "sector_size": 4096,
+  "bytes": 262144,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "recovery_a",
+  "start_sector": 334630,
+  "sectors": 25600,
+  "sector_size": 4096,
+  "bytes": 104857600,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "xbl_ramdump_a",
+  "start_sector": 360230,
+  "sectors": 512,
+  "sector_size": 4096,
+  "bytes": 2097152,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "init_boot_a",
+  "start_sector": 360742,
+  "sectors": 2048,
+  "sector_size": 4096,
+  "bytes": 8388608,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "cpucp_dtb_a",
+  "start_sector": 362790,
+  "sectors": 16,
+  "sector_size": 4096,
+  "bytes": 65536,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "pvmfw_a",
+  "start_sector": 362806,
+  "sectors": 256,
+  "sector_size": 4096,
+  "bytes": 1048576,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "soccp_a",
+  "start_sector": 363062,
+  "sectors": 2048,
+  "sector_size": 4096,
+  "bytes": 8388608,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "soccp_debug_a",
+  "start_sector": 365110,
+  "sectors": 128,
+  "sector_size": 4096,
+  "bytes": 524288,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "soccp_dcd_a",
+  "start_sector": 365238,
+  "sectors": 6,
+  "sector_size": 4096,
+  "bytes": 24576,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "pdp_a",
+  "start_sector": 365244,
+  "sectors": 128,
+  "sector_size": 4096,
+  "bytes": 524288,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "pdp_cdb_a",
+  "start_sector": 365372,
+  "sectors": 32,
+  "sector_size": 4096,
+  "bytes": 131072,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "tz_ac_config_a",
+  "start_sector": 365404,
+  "sectors": 64,
+  "sector_size": 4096,
+  "bytes": 262144,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "hyp_ac_config_a",
+  "start_sector": 365468,
+  "sectors": 64,
+  "sector_size": 4096,
+  "bytes": 262144,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "dcp_a",
+  "start_sector": 365532,
+  "sectors": 2048,
+  "sector_size": 4096,
+  "bytes": 8388608,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "tz_qti_config_a",
+  "start_sector": 367580,
+  "sectors": 50,
+  "sector_size": 4096,
+  "bytes": 204800,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "secretkeeper_a",
+  "start_sector": 367630,
+  "sectors": 2048,
+  "sector_size": 4096,
+  "bytes": 8388608,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "pvmfw_signed_a",
+  "start_sector": 369678,
+  "sectors": 256,
+  "sector_size": 4096,
+  "bytes": 1048576,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "uefi_b",
+  "start_sector": 369934,
+  "sectors": 1280,
+  "sector_size": 4096,
+  "bytes": 5242880,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "aop_b",
+  "start_sector": 371214,
+  "sectors": 128,
+  "sector_size": 4096,
+  "bytes": 524288,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "aop_config_b",
+  "start_sector": 371342,
+  "sectors": 128,
+  "sector_size": 4096,
+  "bytes": 524288,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "tz_b",
+  "start_sector": 371470,
+  "sectors": 2048,
+  "sector_size": 4096,
+  "bytes": 8388608,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "hyp_b",
+  "start_sector": 373518,
+  "sectors": 2048,
+  "sector_size": 4096,
+  "bytes": 8388608,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "modem_b",
+  "start_sector": 375566,
+  "sectors": 89600,
+  "sector_size": 4096,
+  "bytes": 367001600,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "bluetooth_b",
+  "start_sector": 465166,
+  "sectors": 2048,
+  "sector_size": 4096,
+  "bytes": 8388608,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "abl_b",
+  "start_sector": 467214,
+  "sectors": 256,
+  "sector_size": 4096,
+  "bytes": 1048576,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "dsp_b",
+  "start_sector": 467470,
+  "sectors": 18944,
+  "sector_size": 4096,
+  "bytes": 77594624,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "keymaster_b",
+  "start_sector": 486414,
+  "sectors": 2560,
+  "sector_size": 4096,
+  "bytes": 10485760,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "spuservice_b",
+  "start_sector": 488974,
+  "sectors": 32,
+  "sector_size": 4096,
+  "bytes": 131072,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "boot_b",
+  "start_sector": 489006,
+  "sectors": 24576,
+  "sector_size": 4096,
+  "bytes": 100663296,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "devcfg_b",
+  "start_sector": 513582,
+  "sectors": 32,
+  "sector_size": 4096,
+  "bytes": 131072,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "qupfw_b",
+  "start_sector": 513614,
+  "sectors": 20,
+  "sector_size": 4096,
+  "bytes": 81920,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "vbmeta_b",
+  "start_sector": 513634,
+  "sectors": 16,
+  "sector_size": 4096,
+  "bytes": 65536,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "dtbo_b",
+  "start_sector": 513650,
+  "sectors": 18432,
+  "sector_size": 4096,
+  "bytes": 75497472,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "uefisecapp_b",
+  "start_sector": 532082,
+  "sectors": 512,
+  "sector_size": 4096,
+  "bytes": 2097152,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "imagefv_b",
+  "start_sector": 532594,
+  "sectors": 512,
+  "sector_size": 4096,
+  "bytes": 2097152,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "shrm_b",
+  "start_sector": 533106,
+  "sectors": 64,
+  "sector_size": 4096,
+  "bytes": 262144,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "vm-bootsys_b",
+  "start_sector": 533170,
+  "sectors": 137500,
+  "sector_size": 4096,
+  "bytes": 563200000,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "qtvm_dtbo_b",
+  "start_sector": 670670,
+  "sectors": 1280,
+  "sector_size": 4096,
+  "bytes": 5242880,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "cpucp_b",
+  "start_sector": 671950,
+  "sectors": 256,
+  "sector_size": 4096,
+  "bytes": 1048576,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "featenabler_b",
+  "start_sector": 672206,
+  "sectors": 32,
+  "sector_size": 4096,
+  "bytes": 131072,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "vendor_boot_b",
+  "start_sector": 672238,
+  "sectors": 24576,
+  "sector_size": 4096,
+  "bytes": 100663296,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "qweslicstore_b",
+  "start_sector": 696814,
+  "sectors": 64,
+  "sector_size": 4096,
+  "bytes": 262144,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "recovery_b",
+  "start_sector": 696878,
+  "sectors": 25600,
+  "sector_size": 4096,
+  "bytes": 104857600,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "xbl_ramdump_b",
+  "start_sector": 722478,
+  "sectors": 512,
+  "sector_size": 4096,
+  "bytes": 2097152,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "init_boot_b",
+  "start_sector": 722990,
+  "sectors": 2048,
+  "sector_size": 4096,
+  "bytes": 8388608,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "cpucp_dtb_b",
+  "start_sector": 725038,
+  "sectors": 16,
+  "sector_size": 4096,
+  "bytes": 65536,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "pvmfw_b",
+  "start_sector": 725054,
+  "sectors": 256,
+  "sector_size": 4096,
+  "bytes": 1048576,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "soccp_b",
+  "start_sector": 725310,
+  "sectors": 2048,
+  "sector_size": 4096,
+  "bytes": 8388608,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "soccp_debug_b",
+  "start_sector": 727358,
+  "sectors": 128,
+  "sector_size": 4096,
+  "bytes": 524288,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "soccp_dcd_b",
+  "start_sector": 727486,
+  "sectors": 6,
+  "sector_size": 4096,
+  "bytes": 24576,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "pdp_b",
+  "start_sector": 727492,
+  "sectors": 128,
+  "sector_size": 4096,
+  "bytes": 524288,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "pdp_cdb_b",
+  "start_sector": 727620,
+  "sectors": 32,
+  "sector_size": 4096,
+  "bytes": 131072,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "tz_ac_config_b",
+  "start_sector": 727652,
+  "sectors": 64,
+  "sector_size": 4096,
+  "bytes": 262144,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "hyp_ac_config_b",
+  "start_sector": 727716,
+  "sectors": 64,
+  "sector_size": 4096,
+  "bytes": 262144,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "dcp_b",
+  "start_sector": 727780,
+  "sectors": 2048,
+  "sector_size": 4096,
+  "bytes": 8388608,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "tz_qti_config_b",
+  "start_sector": 729828,
+  "sectors": 50,
+  "sector_size": 4096,
+  "bytes": 204800,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "secretkeeper_b",
+  "start_sector": 729878,
+  "sectors": 2048,
+  "sector_size": 4096,
+  "bytes": 8388608,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "pvmfw_signed_b",
+  "start_sector": 731926,
+  "sectors": 256,
+  "sector_size": 4096,
+  "bytes": 1048576,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "efisp",
+  "start_sector": 732182,
+  "sectors": 768,
+  "sector_size": 4096,
+  "bytes": 3145728,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "devinfo",
+  "start_sector": 732950,
+  "sectors": 1,
+  "sector_size": 4096,
+  "bytes": 4096,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "toolsfv",
+  "start_sector": 732951,
+  "sectors": 256,
+  "sector_size": 4096,
+  "bytes": 1048576,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "logfs",
+  "start_sector": 733207,
+  "sectors": 2048,
+  "sector_size": 4096,
+  "bytes": 8388608,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "logdump",
+  "start_sector": 735255,
+  "sectors": 131072,
+  "sector_size": 4096,
+  "bytes": 536870912,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "storsec",
+  "start_sector": 866327,
+  "sectors": 32,
+  "sector_size": 4096,
+  "bytes": 131072,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "uefivarstore",
+  "start_sector": 866359,
+  "sectors": 128,
+  "sector_size": 4096,
+  "bytes": 524288,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "secdata",
+  "start_sector": 866487,
+  "sectors": 7,
+  "sector_size": 4096,
+  "bytes": 28672,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "vm-persist",
+  "start_sector": 866494,
+  "sectors": 58880,
+  "sector_size": 4096,
+  "bytes": 241172480,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "mdcompress",
+  "start_sector": 925374,
+  "sectors": 5120,
+  "sector_size": 4096,
+  "bytes": 20971520,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "connsec",
+  "start_sector": 930494,
+  "sectors": 32,
+  "sector_size": 4096,
+  "bytes": 131072,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "tzsc",
+  "start_sector": 930526,
+  "sectors": 32,
+  "sector_size": 4096,
+  "bytes": 131072,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "spunvm",
+  "start_sector": 930558,
+  "sectors": 8192,
+  "sector_size": 4096,
+  "bytes": 33554432,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "xbl_sc_test_mode",
+  "start_sector": 938750,
+  "sectors": 16,
+  "sector_size": 4096,
+  "bytes": 65536,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "xbl_sc_logs",
+  "start_sector": 938766,
+  "sectors": 32,
+  "sector_size": 4096,
+  "bytes": 131072,
+  "backup": "dumped"
+ },
+ {
+  "lun": 4,
+  "label": "dpm",
+  "start_sector": 938798,
+  "sectors": 2,
+  "sector_size": 4096,
+  "bytes": 8192,
+  "backup": "dumped"
+ },
+ {
+  "lun": 5,
+  "label": "ALIGN_TO_128K_2",
+  "start_sector": 6,
+  "sectors": 26,
+  "sector_size": 4096,
+  "bytes": 106496,
+  "backup": "dumped"
+ },
+ {
+  "lun": 5,
+  "label": "modemst1",
+  "start_sector": 32,
+  "sectors": 1024,
+  "sector_size": 4096,
+  "bytes": 4194304,
+  "backup": "dumped"
+ },
+ {
+  "lun": 5,
+  "label": "modemst2",
+  "start_sector": 1056,
+  "sectors": 1024,
+  "sector_size": 4096,
+  "bytes": 4194304,
+  "backup": "dumped"
+ },
+ {
+  "lun": 5,
+  "label": "fsg",
+  "start_sector": 2080,
+  "sectors": 1024,
+  "sector_size": 4096,
+  "bytes": 4194304,
+  "backup": "dumped"
+ },
+ {
+  "lun": 5,
+  "label": "fsc",
+  "start_sector": 3104,
+  "sectors": 32,
+  "sector_size": 4096,
+  "bytes": 131072,
+  "backup": "dumped"
+ },
+ {
+  "lun": 5,
+  "label": "fs_bkup",
+  "start_sector": 3136,
+  "sectors": 1024,
+  "sector_size": 4096,
+  "bytes": 4194304,
+  "backup": "dumped"
+ }
+]

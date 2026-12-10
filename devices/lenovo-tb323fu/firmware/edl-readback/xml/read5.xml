@@ -1,0 +1,9 @@
+<?xml version="1.0" ?>
+<data>
+<read SECTOR_SIZE_IN_BYTES="4096" filename="ALIGN_TO_128K_2.bin" label="ALIGN_TO_128K_2" physical_partition_number="5" start_sector="6" num_partition_sectors="26"/>
+<read SECTOR_SIZE_IN_BYTES="4096" filename="modemst1.bin" label="modemst1" physical_partition_number="5" start_sector="32" num_partition_sectors="1024"/>
+<read SECTOR_SIZE_IN_BYTES="4096" filename="modemst2.bin" label="modemst2" physical_partition_number="5" start_sector="1056" num_partition_sectors="1024"/>
+<read SECTOR_SIZE_IN_BYTES="4096" filename="fsg.bin" label="fsg" physical_partition_number="5" start_sector="2080" num_partition_sectors="1024"/>
+<read SECTOR_SIZE_IN_BYTES="4096" filename="fsc.bin" label="fsc" physical_partition_number="5" start_sector="3104" num_partition_sectors="32"/>
+<read SECTOR_SIZE_IN_BYTES="4096" filename="fs_bkup.bin" label="fs_bkup" physical_partition_number="5" start_sector="3136" num_partition_sectors="1024"/>
+</data>

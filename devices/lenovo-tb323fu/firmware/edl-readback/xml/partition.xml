@@ -1,0 +1,160 @@
+<?xml version="1.0" ?>
+<configuration>
+<parser_instructions>
+WRITE_PROTECT_BOUNDARY_IN_KB=0
+SECTOR_SIZE_IN_BYTES = 4096
+GROW_LAST_PARTITION_TO_FILL_DISK=true
+</parser_instructions>
+<physical_partition>
+<partition label="oemowninfo" size_in_kb="1024" first_lba="6" />
+<partition label="ssd" size_in_kb="8" first_lba="262" />
+<partition label="persist" size_in_kb="32768" first_lba="264" />
+<partition label="misc" size_in_kb="1024" first_lba="8456" />
+<partition label="keystore" size_in_kb="512" first_lba="8712" />
+<partition label="frp" size_in_kb="512" first_lba="8840" />
+<partition label="super" size_in_kb="2.09715e+07" first_lba="8968" />
+<partition label="vbmeta_system_a" size_in_kb="64" first_lba="5251848" />
+<partition label="vbmeta_system_b" size_in_kb="64" first_lba="5251864" />
+<partition label="metadata" size_in_kb="65536" first_lba="5251880" />
+<partition label="rawdump" size_in_kb="524288" first_lba="5268264" />
+<partition label="dataext_a" size_in_kb="524288" first_lba="5399336" />
+<partition label="dataext_b" size_in_kb="524288" first_lba="5530408" />
+<partition label="userdata" size_in_kb="4.72839e+08" first_lba="5661480" />
+</physical_partition>
+<physical_partition>
+<partition label="xbl_a" size_in_kb="3584" first_lba="6" />
+<partition label="xbl_config_a" size_in_kb="460" first_lba="902" />
+<partition label="multiimgqti_a" size_in_kb="32" first_lba="1017" />
+<partition label="multiimgoem_a" size_in_kb="32" first_lba="1025" />
+<partition label="apdp" size_in_kb="256" first_lba="1033" />
+<partition label="tme_seq_patch_a" size_in_kb="8" first_lba="1097" />
+<partition label="tme_fw_a" size_in_kb="1024" first_lba="1099" />
+<partition label="tme_config_a" size_in_kb="128" first_lba="1355" />
+<partition label="xbl_ac_config_a" size_in_kb="128" first_lba="1387" />
+</physical_partition>
+<physical_partition>
+<partition label="xbl_b" size_in_kb="3584" first_lba="6" />
+<partition label="xbl_config_b" size_in_kb="460" first_lba="902" />
+<partition label="multiimgqti_b" size_in_kb="32" first_lba="1017" />
+<partition label="multiimgoem_b" size_in_kb="32" first_lba="1025" />
+<partition label="apdpb" size_in_kb="256" first_lba="1033" />
+<partition label="tme_seq_patch_b" size_in_kb="8" first_lba="1097" />
+<partition label="tme_fw_b" size_in_kb="1024" first_lba="1099" />
+<partition label="tme_config_b" size_in_kb="128" first_lba="1355" />
+<partition label="xbl_ac_config_b" size_in_kb="128" first_lba="1387" />
+</physical_partition>
+<physical_partition>
+<partition label="ALIGN_TO_128K_1" size_in_kb="104" first_lba="6" />
+<partition label="cdt" size_in_kb="128" first_lba="32" />
+<partition label="ddr" size_in_kb="1024" first_lba="64" />
+</physical_partition>
+<physical_partition>
+<partition label="uefi_a" size_in_kb="5120" first_lba="6" />
+<partition label="aop_a" size_in_kb="512" first_lba="1286" />
+<partition label="aop_config_a" size_in_kb="512" first_lba="1414" />
+<partition label="tz_a" size_in_kb="8192" first_lba="1542" />
+<partition label="hyp_a" size_in_kb="8192" first_lba="3590" />
+<partition label="modem_a" size_in_kb="358400" first_lba="5638" />
+<partition label="bluetooth_a" size_in_kb="8192" first_lba="95238" />
+<partition label="abl_a" size_in_kb="1024" first_lba="97286" />
+<partition label="dsp_a" size_in_kb="75776" first_lba="97542" />
+<partition label="keymaster_a" size_in_kb="10240" first_lba="116486" />
+<partition label="spuservice_a" size_in_kb="128" first_lba="119046" />
+<partition label="boot_a" size_in_kb="98304" first_lba="119078" />
+<partition label="devcfg_a" size_in_kb="128" first_lba="143654" />
+<partition label="qupfw_a" size_in_kb="80" first_lba="143686" />
+<partition label="vbmeta_a" size_in_kb="64" first_lba="143706" />
+<partition label="dtbo_a" size_in_kb="73728" first_lba="143722" />
+<partition label="uefisecapp_a" size_in_kb="2048" first_lba="162154" />
+<partition label="imagefv_a" size_in_kb="2048" first_lba="162666" />
+<partition label="shrm_a" size_in_kb="256" first_lba="163178" />
+<partition label="vm-bootsys_a" size_in_kb="550000" first_lba="163242" />
+<partition label="qtvm_dtbo_a" size_in_kb="5120" first_lba="300742" />
+<partition label="cpucp_a" size_in_kb="1024" first_lba="302022" />
+<partition label="featenabler_a" size_in_kb="128" first_lba="302278" />
+<partition label="vendor_boot_a" size_in_kb="98304" first_lba="302310" />
+<partition label="qmcs" size_in_kb="30720" first_lba="326886" />
+<partition label="qweslicstore_a" size_in_kb="256" first_lba="334566" />
+<partition label="recovery_a" size_in_kb="102400" first_lba="334630" />
+<partition label="xbl_ramdump_a" size_in_kb="2048" first_lba="360230" />
+<partition label="init_boot_a" size_in_kb="8192" first_lba="360742" />
+<partition label="cpucp_dtb_a" size_in_kb="64" first_lba="362790" />
+<partition label="pvmfw_a" size_in_kb="1024" first_lba="362806" />
+<partition label="soccp_a" size_in_kb="8192" first_lba="363062" />
+<partition label="soccp_debug_a" size_in_kb="512" first_lba="365110" />
+<partition label="soccp_dcd_a" size_in_kb="24" first_lba="365238" />
+<partition label="pdp_a" size_in_kb="512" first_lba="365244" />
+<partition label="pdp_cdb_a" size_in_kb="128" first_lba="365372" />
+<partition label="tz_ac_config_a" size_in_kb="256" first_lba="365404" />
+<partition label="hyp_ac_config_a" size_in_kb="256" first_lba="365468" />
+<partition label="dcp_a" size_in_kb="8192" first_lba="365532" />
+<partition label="tz_qti_config_a" size_in_kb="200" first_lba="367580" />
+<partition label="secretkeeper_a" size_in_kb="8192" first_lba="367630" />
+<partition label="pvmfw_signed_a" size_in_kb="1024" first_lba="369678" />
+<partition label="uefi_b" size_in_kb="5120" first_lba="369934" />
+<partition label="aop_b" size_in_kb="512" first_lba="371214" />
+<partition label="aop_config_b" size_in_kb="512" first_lba="371342" />
+<partition label="tz_b" size_in_kb="8192" first_lba="371470" />
+<partition label="hyp_b" size_in_kb="8192" first_lba="373518" />
+<partition label="modem_b" size_in_kb="358400" first_lba="375566" />
+<partition label="bluetooth_b" size_in_kb="8192" first_lba="465166" />
+<partition label="abl_b" size_in_kb="1024" first_lba="467214" />
+<partition label="dsp_b" size_in_kb="75776" first_lba="467470" />
+<partition label="keymaster_b" size_in_kb="10240" first_lba="486414" />
+<partition label="spuservice_b" size_in_kb="128" first_lba="488974" />
+<partition label="boot_b" size_in_kb="98304" first_lba="489006" />
+<partition label="devcfg_b" size_in_kb="128" first_lba="513582" />
+<partition label="qupfw_b" size_in_kb="80" first_lba="513614" />
+<partition label="vbmeta_b" size_in_kb="64" first_lba="513634" />
+<partition label="dtbo_b" size_in_kb="73728" first_lba="513650" />
+<partition label="uefisecapp_b" size_in_kb="2048" first_lba="532082" />
+<partition label="imagefv_b" size_in_kb="2048" first_lba="532594" />
+<partition label="shrm_b" size_in_kb="256" first_lba="533106" />
+<partition label="vm-bootsys_b" size_in_kb="550000" first_lba="533170" />
+<partition label="qtvm_dtbo_b" size_in_kb="5120" first_lba="670670" />
+<partition label="cpucp_b" size_in_kb="1024" first_lba="671950" />
+<partition label="featenabler_b" size_in_kb="128" first_lba="672206" />
+<partition label="vendor_boot_b" size_in_kb="98304" first_lba="672238" />
+<partition label="qweslicstore_b" size_in_kb="256" first_lba="696814" />
+<partition label="recovery_b" size_in_kb="102400" first_lba="696878" />
+<partition label="xbl_ramdump_b" size_in_kb="2048" first_lba="722478" />
+<partition label="init_boot_b" size_in_kb="8192" first_lba="722990" />
+<partition label="cpucp_dtb_b" size_in_kb="64" first_lba="725038" />
+<partition label="pvmfw_b" size_in_kb="1024" first_lba="725054" />
+<partition label="soccp_b" size_in_kb="8192" first_lba="725310" />
+<partition label="soccp_debug_b" size_in_kb="512" first_lba="727358" />
+<partition label="soccp_dcd_b" size_in_kb="24" first_lba="727486" />
+<partition label="pdp_b" size_in_kb="512" first_lba="727492" />
+<partition label="pdp_cdb_b" size_in_kb="128" first_lba="727620" />
+<partition label="tz_ac_config_b" size_in_kb="256" first_lba="727652" />
+<partition label="hyp_ac_config_b" size_in_kb="256" first_lba="727716" />
+<partition label="dcp_b" size_in_kb="8192" first_lba="727780" />
+<partition label="tz_qti_config_b" size_in_kb="200" first_lba="729828" />
+<partition label="secretkeeper_b" size_in_kb="8192" first_lba="729878" />
+<partition label="pvmfw_signed_b" size_in_kb="1024" first_lba="731926" />
+<partition label="efisp" size_in_kb="3072" first_lba="732182" />
+<partition label="devinfo" size_in_kb="4" first_lba="732950" />
+<partition label="toolsfv" size_in_kb="1024" first_lba="732951" />
+<partition label="logfs" size_in_kb="8192" first_lba="733207" />
+<partition label="logdump" size_in_kb="524288" first_lba="735255" />
+<partition label="storsec" size_in_kb="128" first_lba="866327" />
+<partition label="uefivarstore" size_in_kb="512" first_lba="866359" />
+<partition label="secdata" size_in_kb="28" first_lba="866487" />
+<partition label="vm-persist" size_in_kb="235520" first_lba="866494" />
+<partition label="mdcompress" size_in_kb="20480" first_lba="925374" />
+<partition label="connsec" size_in_kb="128" first_lba="930494" />
+<partition label="tzsc" size_in_kb="128" first_lba="930526" />
+<partition label="spunvm" size_in_kb="32768" first_lba="930558" />
+<partition label="xbl_sc_test_mode" size_in_kb="64" first_lba="938750" />
+<partition label="xbl_sc_logs" size_in_kb="128" first_lba="938766" />
+<partition label="dpm" size_in_kb="8" first_lba="938798" />
+</physical_partition>
+<physical_partition>
+<partition label="ALIGN_TO_128K_2" size_in_kb="104" first_lba="6" />
+<partition label="modemst1" size_in_kb="4096" first_lba="32" />
+<partition label="modemst2" size_in_kb="4096" first_lba="1056" />
+<partition label="fsg" size_in_kb="4096" first_lba="2080" />
+<partition label="fsc" size_in_kb="128" first_lba="3104" />
+<partition label="fs_bkup" size_in_kb="4096" first_lba="3136" />
+</physical_partition>
+</configuration>

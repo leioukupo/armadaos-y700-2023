@@ -21,3 +21,6 @@ __pycache__/
 # Generated from the shared Decky app engine during plugin builds.
 decky/*/src/armada-apps/
 decky/*/py_modules/armada_apps/
+
+# 第三方 Windows 刷机工具包（本地下载，174 MB，不入库）
+/高通工具箱-*/
