@@ -245,6 +245,26 @@ python3 tools/build_runtime.py --config configs/tb323fu_unified_defconfig --out 
   --exclude '/build/' --exclude '/build-venv/'`。
 - **`--delete` 会带走 venv**：`build-venv` 不在源里，rsync 不排除它就会删掉，
   然后 `genconfig` 消失、CMake 配置阶段报错。上面那条 exclude 同时解决这件事。
+- **新 build 目录要先落 `.config` 再跑 `cmake`**：`build_runtime.py` 自己会写 `.config`，
+  但出货轮还要 `runtimeCmakeArgs` 与 BearSSL/公钥头这些额外 `-D`，只能先手工 configure 一次；
+  而空目录里 cmake 会按 Kconfig **默认值**生成 `.config`，于是
+  `CMake Error: KSHIM_DISK_BOOT requires CONFIG_KSHIM_UFS_NATIVE_IO and CONFIG_KSHIM_UFS_SETTINGS`。
+  正确顺序（层3b / R1a-fix 都这么走，`.config` 与 `build/r1aobs-disk/.config` 逐字节相同）：
+
+  ```sh
+  mkdir -p build/<round>
+  sed -E 's/^CONFIG_KSHIM_UEFI_TEST_MENU=.*$/# CONFIG_KSHIM_UEFI_TEST_MENU is not set/' \
+      configs/tb323fu_touch_r1_defconfig > build/<round>/.config
+  cmake -S . -B build/<round> -G Ninja -DKSHIM_STANDALONE=OFF -DKSHIM_RUNTIME_SLOT_SIZE=0x400000 \
+        -DKSHIM_UEFI_PAYLOAD= -DCMAKE_BUILD_TYPE=Release \
+        -DKSHIM_TB323FU_ANDROID_TOUCH_4M8_TRIAL=ON \
+        -DKSHIM_DISK_BOOT_BEARSSL=/srv/y700/g5/deps/bearssl \
+        -DKSHIM_DISK_BOOT_KEY_HEADER=/srv/y700/g5/deps/armada_disk_boot_key.h
+  python3 tools/build_runtime.py --config configs/tb323fu_touch_r1_defconfig --out build/<round> --jobs 16
+  ```
+- **上机前必做特征串差分**：`boot/runtime-feature-diff.py <出厂 TB323FU.bin> <候选 kShimC.bin>`。
+  规则是"候选可以**多**特征，但绝不能**少**"——层3 那次整块磁盘引导被编译掉，4 MiB 尺寸与构建日志
+  都不报错，只有特征串能看见（`ARMADA_LINUX_MIRROR_V1` 1→0）。
 
 ；`build_runtime.py` 会拒绝未定义符号并写 `validation.json`（`hardware_tested: false`）。
 **离线构建通过只说明编译链接成立，不代表真机验收。**
@@ -626,9 +646,12 @@ vbmeta 字节不变 / 新 runtime 是合法 ARM64 Image 且装得下。
 
 | 属性 | 内容 |
 |---|---|
-| `kshim,nvt-dt-v1` | 29 个大端 u32 cell：version、status、SE 基址/尺寸（64 位一律 HI 格在前、LO 格在后）、GCC 基址/尺寸、`chip_select`、`spi-max-frequency`、`pen-support`、INT 脚号+地址、复位脚号+地址、`pin_count`+`pin0..3`、`clock_count`+`clock0..3` |
-| `kshim,nvt-dt-bus` | 总线节点第一个 compatible（如 `qcom,spi-geni-qcom`） |
-| `kshim,nvt-dt-clock-<i>` | `id:name`（如 `132:se`、`133:ahb`）—— 补 SM8850P GCC 表只靠这些就够 |
+| `kshim,nvt-dt-v2` | 40 个大端 u32 cell = v1 的 29 格**顺序不动** + R1a-fix 追加 11 格：INT/reset 的 specifier flags、`hz_bus`/`hz_child`（速度到底声明在 SE 还是面板）、TLMM 基址(64 位)+脚数、`IC_X_CFG_SIZE`/`IC_Y_CFG_SIZE`/`X_Channel`/`Y_Channel`。64 位一律 HI 格在前、LO 格在后 |
+| `kshim,nvt-dt-bus` | 总线节点第一个 compatible（本板固件是 `qcom,spi-geni`） |
+| `kshim,nvt-dt-clock-<i>` | `id:name`（本板实测 `128:se-clk`）—— 补 SM8850P GCC 表只靠这些就够 |
+
+版本号写在 `KSHIM_NVT_DT_EXPORT_VERSION`，属性名由它拼出来；解码器先试 v2 再退 v1，
+所以旧 runtime + 新解码器、新 runtime + 旧解码器都不会把缺字段当成 0。
 
 `status` 用 `-ENODATA` 表示"这份 runtime 没跑探针"，与 `-ENODEV`（设备树里没有
 `novatek,NVT-ts-spi` 节点）分开，OS 侧不用猜。发布点在 `main.c` 里
