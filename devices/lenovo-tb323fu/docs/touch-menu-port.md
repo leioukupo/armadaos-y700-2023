@@ -649,6 +649,42 @@ vbmeta 字节不变 / 新 runtime 是合法 ARM64 Image 且装得下。
 locked 机器上 firehose 是否允许 **写** 未验证。所以第一次写设备选哪一层，
 是把"最坏情况要进 9008 且可能写不进去"这个风险摊开之后由用户拍板的决定。
 
+### R0.7b 执行序（拿到写入许可后照这个跑，一次只动一个槽）
+
+```sh
+# 0) 设备在 ArmadaOS 侧，ssh 通，内存够（/tmp 是 tmpfs，只放要写的那一份）
+ssh y700 'free -m; df -h /tmp'
+
+# 1) 写前核对：板上 boot_a 仍是我们备份的那份，没有漂移
+ssh y700 'echo armada | sudo -S -p "" dd if=/dev/disk/by-partlabel/boot_a bs=1M count=96 status=none | sha256sum'
+#    期望 88bb20d165ddeac98511d2783af8df7c731f5f4e20015d96d8ef12e2fa3550a7
+
+# 2) 送候选镜像进 /tmp 并在那里比 sha（传输与写入分离，比完再写）
+scp /srv/y700/g5/artifacts/boot_a-identity.img y700:/tmp/
+ssh y700 'sha256sum /tmp/boot_a-identity.img'      # 期望 ab258f99…
+
+# 3) 写（只写 boot_a；boot_b 保持不动当活副本）
+ssh y700 'echo armada | sudo -S -p "" sh -c \
+  "dd if=/tmp/boot_a-identity.img of=/dev/disk/by-partlabel/boot_a bs=4M conv=fsync status=none; sync"'
+
+# 4) 整分区读回比 sha（必须等于候选镜像的 sha，不是等于旧值）
+ssh y700 'echo armada | sudo -S -p "" dd if=/dev/disk/by-partlabel/boot_a bs=1M count=96 status=none | sha256sum'
+
+# 5) 重启，人要在机器旁边看三件事：
+#    a. 启动器菜单还在不在（默认 8 秒后走 机身 Linux）
+#    b. ArmadaOS 能不能进（进得来就再读一次 chosen 属性）
+#    c. 回 Android 能不能进（菜单里选 原厂 Android）
+ssh y700 'ls /proc/device-tree/chosen/ | grep -i nvt; python3 /tmp/read_nvt_probe.py'
+
+# 退回已知良好（任一层失败）
+ssh y700 'echo armada | sudo -S -p "" sh -c \
+  "dd if=/tmp/boot_a-stock.img of=/dev/disk/by-partlabel/boot_a bs=4M conv=fsync status=none; sync"'
+#    /tmp/boot_a-stock.img = 88bb20d1…（安装后那份），已预置在平板上
+```
+
+注意 `/dev/disk/by-partlabel/boot_a` 才是稳定名字，`sdXn` 会漂；写完必须 `conv=fsync` + `sync`
+再读回；读回 sha 不等于候选 sha 就当场重写，不要先重启。
+
 ## 尚未确定的事实（需要实机或固件才能定）
 
 1. 五代 NT36536 命中哪张 memory map（由 chip ver / trim 决定）→ 需要 R1 的 trim 读数。
