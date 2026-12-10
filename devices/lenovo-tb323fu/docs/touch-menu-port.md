@@ -658,6 +658,20 @@ vbmeta 字节不变 / 新 runtime 是合法 ARM64 Image 且装得下。
 `kshim_boot_metrics_export()` 之后、`fdt_pack()` 之前；装不下只算诊断，绝不挡 handoff。
 仍不写任何 MMIO，GCC 只记录不解析。
 
+**寄存器级的记录（R1c / 层6a / 层6b 追加，同一条通道）**
+
+| 属性 | 内容 | 谁发布 |
+|---|---|---|
+| `kshim,nvt-mmio-v1` | 41 格 = **只读快照**：六个槽（rst/int/miso/mosi/clk/cs）各（CTL 地址 64 位 = HI/LO、pin、CTL、IO），再 GCC vote / branch halt / rcg 各（地址 + 值） | R1c（只 load，不 store） |
+| `kshim,nvt-mux-v1` | 28 格 = refused / mismatches / unrestored 三个位图 + 每道（CTL 地址、pin、**asked / read-back / restored**） | 层6a（第一次写 TLMM） |
+| `kshim,se-clk-v1` | 16 格 = version / flags（already_on·enabled_ack·ack_cleared·restored_ok·vote_mismatch·bad_addr）/ bit / polls + vote 地址与 before·asked·read-back + halt 地址与 at-enable·**seen（所有读到的或值）**·after-restore + rcg before·after | 层6b（第一次写 GCC） |
+| `kshim,nvt-mmio-post-v1` | 41 格，与 `nvt-mmio-v1` **同一布局**：写轮全部跑完之后，用同一个 reader 把每一格**再读一遍** | 层6b |
+
+最后那条是为"改完什么都没留下"这种承诺存在的：它由**两次独立测量**对出来，而不是让写
+探针给自己的行为打分；解码器直接 diff 两份，并把仍然不同的格子点名列出。每个属性都带
+自己的版本号，**属性不存在 = 那份 runtime 没有这一轮**（不是 0），所以旧 runtime + 新
+解码器也不会误判。
+
 另外记一条：bootargs 里现在是 `quiet loglevel=3`，而 `edl-devices.json` 的
 `diagnosticMode=verbose` 对应**菜单里的 `Linux 诊断模式` 条目**（会补
 `loglevel=8 ignore_loglevel printk.time=1 initcall_debug rd.debug`）。
