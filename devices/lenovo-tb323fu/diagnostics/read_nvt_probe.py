@@ -284,27 +284,45 @@ def decode_se_obs():
 # 0x64 before/while/after, polls_at_ack.  Names mirror the flags in
 # src/include/tb323fu_se_mode.h.
 SE_MODE_FLAGS = ["attempted", "refused", "clock_claimed", "branch_running",
-                 "readback_match", "restored_match", "fifo_cleared", "fifo_restored"]
+                 "readback_match", "restored_match", "fifo_cleared", "fifo_restored",
+                 "ctl_attempted", "ctl_skipped", "ctl_readback_match",
+                 "ctl_restored_match", "ctl_moved", "ctl_fifo_open"]
 
 
 def decode_se_mode():
-    blob = read_property("kshim,se-mode-v1")
+    """层6d/6f's borrow-and-return record. v1 (12 cells) is the 0x258 borrow;
+    v2 (18 cells) appends the writable 0x2008 switch and the status cell watched
+    around it -- the answer that decides FIFO/PIO versus GPI DMA."""
+    for prop, n in (("kshim,se-mode-v2", 18), ("kshim,se-mode-v1", 12)):
+        blob = read_property(prop)
+        if blob is not None:
+            break
     if blob is None:
         return None
-    if len(blob) < 12 * 4:
-        return {"present": False, "reason": "%d bytes, expected 48" % len(blob)}
-    c = struct.unpack(">12I", blob[:48])
+    if len(blob) < n * 4:
+        return {"present": False, "reason": "%s is %d bytes, expected %d"
+                % (prop, len(blob), n * 4)}
+    c = struct.unpack(">%dI" % n, blob[:n * 4])
     out = {"present": True, "version": c[0], "flags": c[1],
            "flag_names": [n for i, n in enumerate(SE_MODE_FLAGS) if c[1] & (1 << i)],
            "se_base": (c[2] << 32) | c[3],
            "dma_before": c[4], "dma_asked": c[5], "dma_readback": c[6],
            "dma_restored": c[7],
            "ifdis_before": c[8], "ifdis_while": c[9], "ifdis_after": c[10],
-           "polls_at_ack": c[11]}
+           "polls_at_ack": c[11],
+           "ctl_before": (c[12] if n == 18 else None),
+           "ctl_asked": (c[13] if n == 18 else None),
+           "ctl_readback": (c[14] if n == 18 else None),
+           "ctl_restored": (c[15] if n == 18 else None),
+           "ifdis_ctl_while": (c[16] if n == 18 else None),
+           "ifdis_ctl_after": (c[17] if n == 18 else None)}
     for key, bit in (("attempted", 1), ("refused", 2), ("clock_claimed", 4),
                      ("branch_running", 8), ("readback_match", 16),
                      ("restored_match", 32), ("fifo_cleared", 64),
-                     ("fifo_restored", 128)):
+                     ("fifo_restored", 128), ("ctl_attempted", 256),
+                     ("ctl_skipped", 512), ("ctl_readback_match", 1024),
+                     ("ctl_restored_match", 2048), ("ctl_moved", 4096),
+                     ("ctl_fifo_open", 8192)):
         out[key] = bool(c[1] & bit)
     return out
 
@@ -556,10 +574,30 @@ def main():
                  if se_mode["fifo_cleared"] else
                  "FIFO interface stayed disabled -- PIO is NOT available without "
                  "another trick; plan for the vendor GPI DMA path instead"))
-        print("  verdict: %s" % ("we can drive this engine through the FIFOs, and the "
-                                 "engine is back in the mode Android left it in"
-                                 if se_mode["fifo_cleared"] and se_mode["restored_match"]
-                                 else "see the two rows above"))
+        if se_mode["ctl_before"] is None:
+            line("0x2008 switch", "not exercised (a v1 record: only 0x258 was borrowed)")
+        else:
+            print("  SE+0x2008 FIFO_IF_DISABLE(writable) before=%08x asked=%08x "
+                  "read-back=%08x restored=%08x  [%s]"
+                  % (se_mode["ctl_before"], se_mode["ctl_asked"], se_mode["ctl_readback"],
+                     se_mode["ctl_restored"],
+                     "writable, and back where it started"
+                     if se_mode["ctl_readback_match"] and se_mode["ctl_restored_match"]
+                     else ("skipped (already open, or no basis cell)" if se_mode["ctl_skipped"]
+                           else ("cell moved since this boot read it: left alone"
+                                 if se_mode["ctl_moved"] else "READ THIS: not restored"))))
+            print("  SE+0x064 status while the switch was open = %08x, after = %08x  [%s]"
+                  % (se_mode["ifdis_ctl_while"], se_mode["ifdis_ctl_after"],
+                     "the read-only status FOLLOWS the writable switch"
+                     if se_mode["ctl_fifo_open"] else
+                     "the status stayed disabled even with the switch cleared"))
+        print("  verdict: %s" % (
+            "FIFO/PIO is reachable: clear SE+0x2008 bit0 to drive the engine through "
+            "the FIFOs, and put it back before handoff"
+            if se_mode["ctl_fifo_open"] else
+            ("FIFO is still not reachable this way -- plan for the vendor GPI DMA path"
+             if se_mode["ctl_attempted"] or se_mode["ctl_skipped"]
+             else "see the rows above")))
 
     if mmio_post is None:
         line("post re-read", "absent (this runtime predates 层6b)")

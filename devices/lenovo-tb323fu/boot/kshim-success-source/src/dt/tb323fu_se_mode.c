@@ -87,6 +87,38 @@ int kshim_se_mode_probe(kshim_se_clock_reader read, kshim_se_clock_writer write,
 
     out->attempted = true;
     out->refused = false;
+
+    /* 层6f: 0x258 turned out not to be the switch. The writable one, per
+     * upstream qcom-geni-se.c, is SE_FIFO_IF_DISABLE at 0x2008 -- 层6e read it
+     * as 1 on this board, which is what is holding the FIFO interface off.
+     * Same borrow-and-return, and this time we watch the read-only status cell
+     * 0x64 beside it: if the status follows the switch, the panel round can
+     * drive the engine through the FIFOs. */
+    uint32_t ctl_seen = 0;
+    if (!observed(se_basis, KSHIM_G5_SE_FIFO_IF_DISABLE, &ctl_seen)) {
+        out->ctl_skipped = true;
+    } else {
+        uint32_t ctl_now = read(se_basis->se_base + KSHIM_G5_SE_FIFO_IF_DISABLE, context);
+        if (ctl_now != ctl_seen) {
+            out->ctl_moved = true;
+        } else if (!(ctl_now & KSHIM_SE_FIFO_CTL_DISABLE)) {
+            out->ctl_skipped = true;      /* already open: nothing to prove */
+        } else {
+            uint32_t ctl_asked = ctl_now & ~KSHIM_SE_FIFO_CTL_DISABLE;
+            out->ctl_before = ctl_now;
+            out->ctl_asked = ctl_asked;
+            write(se_basis->se_base + KSHIM_G5_SE_FIFO_IF_DISABLE, ctl_asked, context);
+            out->ctl_readback = read(se_basis->se_base + KSHIM_G5_SE_FIFO_IF_DISABLE, context);
+            out->ctl_readback_match = out->ctl_readback == ctl_asked;
+            out->ifdis_ctl_while = read(se_basis->se_base + KSHIM_G5_SE_IF_DISABLE_RO, context);
+            write(se_basis->se_base + KSHIM_G5_SE_FIFO_IF_DISABLE, ctl_now, context);
+            out->ctl_restored = read(se_basis->se_base + KSHIM_G5_SE_FIFO_IF_DISABLE, context);
+            out->ctl_restored_match = out->ctl_restored == ctl_now;
+            out->ifdis_ctl_after = read(se_basis->se_base + KSHIM_G5_SE_IF_DISABLE_RO, context);
+            out->ctl_attempted = true;
+        }
+    }
+
     (void)kshim_se_clock_release(read, write, pause, context, &clock);
     return 0;
 }
@@ -114,9 +146,13 @@ void kshim_se_mode_report(const kshim_se_mode_probe_t *p)
            p->dma_readback, p->dma_restored);
     printf("se mode 64: %08x->%08x->%08x off=%d on=%d\n", p->ifdis_before,
            p->ifdis_while, p->ifdis_after, (int)p->fifo_cleared, (int)p->fifo_restored);
+    printf("se mode 2008: %08x->%08x rb=%08x back=%08x\n", p->ctl_before, p->ctl_asked,
+           p->ctl_readback, p->ctl_restored);
+    printf("se mode 64b: while=%08x after=%08x skip=%d moved=%d\n", p->ifdis_ctl_while,
+           p->ifdis_ctl_after, (int)p->ctl_skipped, (int)p->ctl_moved);
 }
 
-#define KSHIM_SE_MODE_CELLS 12U
+#define KSHIM_SE_MODE_CELLS 18U
 
 int kshim_se_mode_export(void *fdt)
 {
@@ -136,7 +172,14 @@ int kshim_se_mode_export(void *fdt)
                      (SeModeProbe.readback_match ? KSHIM_SE_MODE_FLAG_READBACK : 0U) |
                      (SeModeProbe.restored_match ? KSHIM_SE_MODE_FLAG_RESTORED : 0U) |
                      (SeModeProbe.fifo_cleared ? KSHIM_SE_MODE_FLAG_FIFO_CLEARED : 0U) |
-                     (SeModeProbe.fifo_restored ? KSHIM_SE_MODE_FLAG_FIFO_RESTORED : 0U);
+                     (SeModeProbe.fifo_restored ? KSHIM_SE_MODE_FLAG_FIFO_RESTORED : 0U) |
+                     (SeModeProbe.ctl_attempted ? KSHIM_SE_MODE_FLAG_CTL_ATTEMPTED : 0U) |
+                     (SeModeProbe.ctl_skipped ? KSHIM_SE_MODE_FLAG_CTL_SKIPPED : 0U) |
+                     (SeModeProbe.ctl_readback_match ? KSHIM_SE_MODE_FLAG_CTL_READBACK : 0U) |
+                     (SeModeProbe.ctl_restored_match ? KSHIM_SE_MODE_FLAG_CTL_RESTORED : 0U) |
+                     (SeModeProbe.ctl_moved ? KSHIM_SE_MODE_FLAG_CTL_MOVED : 0U) |
+                     ((SeModeProbe.ifdis_ctl_while & KSHIM_SE_FIFO_IF_DISABLE) == 0U &&
+                      SeModeProbe.ctl_attempted ? KSHIM_SE_MODE_FLAG_CTL_FIFO_OPEN : 0U);
     record[at++] = cpu_to_fdt32(KSHIM_SE_MODE_EXPORT_VERSION);
     record[at++] = cpu_to_fdt32(flags);
     record[at++] = cpu_to_fdt32(mode_hi32(SeModeProbe.se_base));
@@ -149,6 +192,14 @@ int kshim_se_mode_export(void *fdt)
     record[at++] = cpu_to_fdt32(SeModeProbe.ifdis_while);
     record[at++] = cpu_to_fdt32(SeModeProbe.ifdis_after);
     record[at++] = cpu_to_fdt32(SeModeProbe.polls_at_ack);
+    /* v2 appends: the writable 0x2008 switch we borrowed, and the read-only
+     * status cell watched while it was open and after it was closed again. */
+    record[at++] = cpu_to_fdt32(SeModeProbe.ctl_before);
+    record[at++] = cpu_to_fdt32(SeModeProbe.ctl_asked);
+    record[at++] = cpu_to_fdt32(SeModeProbe.ctl_readback);
+    record[at++] = cpu_to_fdt32(SeModeProbe.ctl_restored);
+    record[at++] = cpu_to_fdt32(SeModeProbe.ifdis_ctl_while);
+    record[at++] = cpu_to_fdt32(SeModeProbe.ifdis_ctl_after);
     if (at != KSHIM_SE_MODE_CELLS) return -EINVAL;
     char name[24];
     snprintf(name, sizeof(name), "kshim,se-mode-v%u", KSHIM_SE_MODE_EXPORT_VERSION);

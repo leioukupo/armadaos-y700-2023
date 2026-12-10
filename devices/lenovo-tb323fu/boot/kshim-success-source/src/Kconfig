@@ -256,7 +256,7 @@ menu "Touch input"
           standalone claim-and-release probe with this longer claim.
 
     config KSHIM_TB323FU_SE_MODE_PROBE
-        bool "Novatek: clear the engine's DMA-mode bit and put it back"
+        bool "Novatek: borrow the engine's mode/FIFO-interface bits and put them back"
         depends on KSHIM_TB323FU_SE_OBSERVE
         default n
         help
@@ -270,8 +270,16 @@ menu "Touch input"
           own status register says it is powered and only if the cell still holds
           what this boot read from it; the restore runs whatever the answer is,
           because the vendor touch driver is wired to the GPI DMA path and must
-          find the engine in the mode its device tree left it in. Publishes
-          /chosen:kshim,se-mode-v1.
+          find the engine in the mode its device tree left it in.
+
+          层6d answered no for the mode bit on this board: clearing 0x258 left
+          GENI_IF_DISABLE_RO set. So the same round also borrows the writable
+          switch itself -- SE_FIFO_IF_DISABLE at 0x2008, which 层6e read as 1 --
+          and watches the read-only status cell beside it. If the status follows
+          the switch, the panel round can use the FIFOs; if it does not, the only
+          way is the vendor's GPI DMA. Both bits are returned before the clock
+          is. Publishes /chosen:kshim,se-mode-v2 (v1's twelve cells unchanged,
+          plus six more).
 endmenu
 
 menu "Multicore"

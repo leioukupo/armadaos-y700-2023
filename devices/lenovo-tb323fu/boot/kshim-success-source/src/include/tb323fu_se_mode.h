@@ -30,7 +30,8 @@
 
 /* Fields, from upstream include/linux/soc/qcom/geni-se.h. */
 #define KSHIM_SE_DMA_MODE_EN      (1U << 0)   /* SE_GENI_DMA_MODE_EN 0x258 */
-#define KSHIM_SE_FIFO_IF_DISABLE  (1U << 0)   /* GENI_IF_DISABLE_RO  0x64  */
+#define KSHIM_SE_FIFO_IF_DISABLE  (1U << 0)   /* GENI_IF_DISABLE_RO  0x64  (read-only) */
+#define KSHIM_SE_FIFO_CTL_DISABLE (1U << 0)   /* SE_FIFO_IF_DISABLE  0x2008 (writable) */
 
 typedef struct {
     bool attempted;          /* we wrote 0x258 (and put it back)               */
@@ -41,10 +42,18 @@ typedef struct {
     bool restored_match;     /* 0x258 is back to the value found this boot     */
     bool fifo_cleared;       /* 0x64 bit0 dropped while DMA mode was off       */
     bool fifo_restored;      /* 0x64 bit0 came back after the restore          */
+    bool ctl_attempted;      /* 层6f: we also poked the writable 0x2008 switch */
+    bool ctl_skipped;        /* its basis cell was not there: left it alone    */
+    bool ctl_readback_match;
+    bool ctl_restored_match;
+    bool ctl_moved;          /* 0x2008 no longer held what this boot read      */
     uint64_t se_base;
     uint32_t dma_before, dma_asked, dma_readback, dma_restored;
     uint32_t ifdis_before, ifdis_while, ifdis_after;
     uint32_t polls_at_ack;
+    /* 层6f: the writable switch itself, and the read-only status beside it. */
+    uint32_t ctl_before, ctl_asked, ctl_readback, ctl_restored;
+    uint32_t ifdis_ctl_while, ifdis_ctl_after;
 } kshim_se_mode_probe_t;
 
 /* se_basis is this boot's 层6c reading of the engine, gcc_basis the read round's
@@ -57,7 +66,7 @@ int kshim_se_mode_probe(kshim_se_clock_reader read, kshim_se_clock_writer write,
 void kshim_se_mode_record(const kshim_se_mode_probe_t *probe);
 int kshim_se_mode_snapshot(kshim_se_mode_probe_t *probe);
 void kshim_se_mode_report(const kshim_se_mode_probe_t *probe);
-/* Publishes /chosen:kshim,se-mode-v<version> (12 cells). */
+/* Publishes /chosen:kshim,se-mode-v<version> (18 cells at v2, 12 at v1). */
 int kshim_se_mode_export(void *fdt);
 
 /* flags cell, bit order frozen. */
@@ -69,5 +78,13 @@ int kshim_se_mode_export(void *fdt);
 #define KSHIM_SE_MODE_FLAG_RESTORED       (1U << 5)
 #define KSHIM_SE_MODE_FLAG_FIFO_CLEARED   (1U << 6)
 #define KSHIM_SE_MODE_FLAG_FIFO_RESTORED  (1U << 7)
+#define KSHIM_SE_MODE_FLAG_CTL_ATTEMPTED  (1U << 8)
+#define KSHIM_SE_MODE_FLAG_CTL_SKIPPED    (1U << 9)
+#define KSHIM_SE_MODE_FLAG_CTL_READBACK   (1U << 10)
+#define KSHIM_SE_MODE_FLAG_CTL_RESTORED   (1U << 11)
+#define KSHIM_SE_MODE_FLAG_CTL_MOVED      (1U << 12)
+#define KSHIM_SE_MODE_FLAG_CTL_FIFO_OPEN  (1U << 13)
 
-#define KSHIM_SE_MODE_EXPORT_VERSION 1U
+/* v1 was the 0x258 borrow (12 cells). v2 appends the 0x2008 borrow -- the
+ * writable switch -- and its two status reads, without touching v1's order. */
+#define KSHIM_SE_MODE_EXPORT_VERSION 2U
