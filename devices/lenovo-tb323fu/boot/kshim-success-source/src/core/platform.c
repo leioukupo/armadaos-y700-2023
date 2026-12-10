@@ -600,7 +600,7 @@ static void nvt_probe_report(const struct kshim_resources *r)
              * driver, and hands back all 27 watched cells -- including the one
              * CrDK writes without saving -- before the clock is released. */
             kshim_se_bus_trial_t bus;
-            if (kshim_se_bus_trial(nvt_mmio_read, nvt_mmio_write, nvt_pause, se_now_us,
+            if (kshim_se_bus_trial(nvt_mmio_read, nvt_mmio_write, nvt_mmio_pause, se_now_us,
                                    se_delay_us, NULL, &mmio, &board, &bus) == 0) {
                 kshim_se_bus_record(&bus);
                 kshim_se_bus_report(&bus);
