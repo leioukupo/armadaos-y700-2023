@@ -12,6 +12,7 @@
 #if CONFIG_KSHIM_TOUCH_NVT_SPI
 #include <tb323fu_se_clock.h>
 #include <tb323fu_se_mux.h>
+#include <tb323fu_se_observe.h>
 #include <touch_nvt.h>
 #endif
 #include <kshim_lvgl_os.h>
@@ -506,6 +507,20 @@ static void nvt_probe_report(const struct kshim_resources *r)
             }
 #endif
 #if CONFIG_KSHIM_TB323FU_SE_CLOCK_PROBE
+#if CONFIG_KSHIM_TB323FU_SE_OBSERVE
+            /* Round 6c owns the claim: it borrows the clock long enough to read
+             * the engine's own cells and hands the branch back on every path.
+             * The clock half is still recorded, so the 层6b record keeps being
+             * published beside the new one. */
+            kshim_se_observe_t obs;
+            if (kshim_se_observe(nvt_mmio_read, nvt_mmio_write, nvt_mmio_pause, NULL,
+                                 &mmio, &board, &obs) == 0) {
+                kshim_se_observe_record(&obs);
+                kshim_se_observe_report(&obs);
+                kshim_se_clock_record(&obs.clock);
+                kshim_se_clock_report(&obs.clock);
+            }
+#else
             /* Round 6b, the first GCC cell this launcher touches. Same
              * discipline as 6a and a stricter preflight: a branch this boot
              * already found clocked is left alone, and the restore happens even
@@ -516,6 +531,7 @@ static void nvt_probe_report(const struct kshim_resources *r)
                 kshim_se_clock_record(&clk);
                 kshim_se_clock_report(&clk);
             }
+#endif
             /* Then read the whole cell list again with the same reader, so the
              * "we changed nothing" claim comes from a second measurement and
              * not from the probes agreeing with themselves. */

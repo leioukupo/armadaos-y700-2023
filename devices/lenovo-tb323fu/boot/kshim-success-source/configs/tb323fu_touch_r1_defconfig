@@ -25,6 +25,9 @@ CONFIG_KSHIM_TB323FU_NVT_MUX_PROBE=y
 # 层6b：只投票 SE0 这一位，读回、等状态位、再把本 boot 看到的值原样写回并确认状态位落下；
 # 本 boot 已经看到它开着（或快照地址与寄存器表不一致）就一格都不写。
 CONFIG_KSHIM_TB323FU_SE_CLOCK_PROBE=y
+# 层6c：claim 时钟后只读 SE 自己的 GENI 格子（fw rev / dma_mode / cmd / fifo），
+# 状态位说没供电就一格都不读；时钟在每条路径上都归还。
+CONFIG_KSHIM_TB323FU_SE_OBSERVE=y
 # CONFIG_KSHIM_SMP is not set
 # CONFIG_KSHIM_UEFI_TEST_MENU is not set
 # CONFIG_ENABLE_BANNER is not set

@@ -42,6 +42,8 @@
 
 typedef struct {
     bool attempted;
+    bool voted;             /* internal: we wrote the vote, so release() owes it */
+    bool claimed;           /* internal: the vote was written at any point      */
     bool already_on;        /* this boot saw the vote bit set: nothing written   */
     bool already_running;   /* this boot saw the branch running: nothing written */
     bool bad_addr;          /* snapshot cells are not the table's: nothing written */
@@ -75,6 +77,18 @@ typedef void (*kshim_se_clock_pause)(void *context);
 int kshim_se_clock_probe(kshim_se_clock_reader read, kshim_se_clock_writer write,
                          kshim_se_clock_pause pause, void *context,
                          const struct kshim_nvt_mmio *basis, kshim_se_clock_probe_t *out);
+
+/* The same promise in two halves, for a round that needs the clock while it
+ * works (层6c reads the serial engine with it up). claim() applies every
+ * preflight and may refuse without writing anything -- in that case release()
+ * has no debt to pay and is a no-op. A caller that claims must release before
+ * it returns control, on every path. */
+int kshim_se_clock_claim(kshim_se_clock_reader read, kshim_se_clock_writer write,
+                         kshim_se_clock_pause pause, void *context,
+                         const struct kshim_nvt_mmio *basis, kshim_se_clock_probe_t *out);
+int kshim_se_clock_release(kshim_se_clock_reader read, kshim_se_clock_writer write,
+                           kshim_se_clock_pause pause, void *context,
+                           kshim_se_clock_probe_t *out);
 
 void kshim_se_clock_record(const kshim_se_clock_probe_t *probe);
 int kshim_se_clock_snapshot(kshim_se_clock_probe_t *probe);

@@ -15,7 +15,7 @@ static uint32_t clk_lo32(uint64_t value) { return (uint32_t)(value & 0xFFFFFFFFU
 #define SE0_MASK kshim_g5_gcc_vote_mask(KSHIM_G5_GCC_WRAP4_S0_BIT)
 #define STATUS_MASK kshim_g5_gcc_vote_mask(KSHIM_G5_GCC_BRANCH_HALT_BIT)
 
-int kshim_se_clock_probe(kshim_se_clock_reader read, kshim_se_clock_writer write,
+int kshim_se_clock_claim(kshim_se_clock_reader read, kshim_se_clock_writer write,
                          kshim_se_clock_pause pause, void *context,
                          const struct kshim_nvt_mmio *basis, kshim_se_clock_probe_t *out)
 {
@@ -70,6 +70,8 @@ int kshim_se_clock_probe(kshim_se_clock_reader read, kshim_se_clock_writer write
     uint32_t asked = out->vote_before | SE0_MASK;
     out->vote_asked = asked;
     write(out->vote_addr, asked, context);
+    out->voted = true;                    /* release() now has a debt to pay */
+    out->claimed = true;                  /* and this round is the one that powered it */
     out->vote_after = read(out->vote_addr, context);
     if (out->vote_after != asked) out->vote_mismatch = true;
 
@@ -94,11 +96,22 @@ int kshim_se_clock_probe(kshim_se_clock_reader read, kshim_se_clock_writer write
         halt = read(out->halt_addr, context);
         out->halt_seen |= halt;
     }
+    return 0;
+}
 
-    /* Restore unconditionally, and then prove the branch actually went back
-     * down: a clock left on across handoff is a change we do not own. */
+int kshim_se_clock_release(kshim_se_clock_reader read, kshim_se_clock_writer write,
+                           kshim_se_clock_pause pause, void *context,
+                           kshim_se_clock_probe_t *out)
+{
+    if (!read || !write || !out) return -EINVAL;
+    if (!out->voted) return 0;            /* we never wrote anything: nothing to undo */
+    out->voted = false;
+
+    /* Restore unconditionally -- whether or not the branch ever answered, and
+     * whether or not the write took -- and then prove the branch actually went
+     * back down: a clock left on across handoff is a change we do not own. */
     write(out->vote_addr, out->vote_before, context);
-    halt = read(out->halt_addr, context);
+    uint32_t halt = read(out->halt_addr, context);
     out->halt_after_restore = halt;
     out->halt_seen |= halt;
     while (out->polls < 2U * KSHIM_SE_CLOCK_POLL_LIMIT) {
@@ -115,6 +128,18 @@ int kshim_se_clock_probe(kshim_se_clock_reader read, kshim_se_clock_writer write
     out->rcg_after = read(out->rcg_addr, context);
     out->restored_ok = read(out->vote_addr, context) == out->vote_before;
     return 0;
+}
+
+int kshim_se_clock_probe(kshim_se_clock_reader read, kshim_se_clock_writer write,
+                         kshim_se_clock_pause pause, void *context,
+                         const struct kshim_nvt_mmio *basis, kshim_se_clock_probe_t *out)
+{
+    int status = kshim_se_clock_claim(read, write, pause, context, basis, out);
+    if (status) return status;
+    /* Whether or not the branch answered, the claim is undone in the same call.
+     * A round that wants to keep the clock while it works -- 层6c -- calls the
+     * two halves itself instead. */
+    return kshim_se_clock_release(read, write, pause, context, out);
 }
 
 void kshim_se_clock_record(const kshim_se_clock_probe_t *probe)

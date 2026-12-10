@@ -234,6 +234,23 @@ menu "Touch input"
           waits the branch took to come up and to go back down), beside a
           second read of every snapshot cell (/chosen:kshim,nvt-mmio-post-v1)
           so "nothing was left behind" is proved by an independent read.
+
+    config KSHIM_TB323FU_SE_OBSERVE
+        bool "Novatek: look inside the serial engine while its clock is claimed"
+        depends on KSHIM_TB323FU_SE_CLOCK_PROBE
+        default n
+        help
+          Round 6c: claim the engine's clock, re-read the branch status, and only
+          then read the engine's own GENI cells -- firmware revision (which
+          decides the register family), clock/interface read-only state, whether
+          DMA mode is already attached, whether either command engine is busy,
+          and the FIFO and SPI-mode cells the panel round would otherwise have
+          to guess. Nothing is written to the engine, and the clock is released
+          on every path including the ones where the reads were refused; a GENI
+          block that its own status register does not report as powered is never
+          read at all, because on this family a load from an ungated block can
+          hang the bus. Publishes /chosen:kshim,se-obs-v1 and replaces the
+          standalone claim-and-release probe with this longer claim.
 endmenu
 
 menu "Multicore"

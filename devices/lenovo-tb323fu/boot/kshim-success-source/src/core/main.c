@@ -13,6 +13,7 @@
 #if defined(CONFIG_KSHIM_TOUCH_NVT_SPI) && CONFIG_KSHIM_TOUCH_NVT_SPI
 #include <tb323fu_se_clock.h>
 #include <tb323fu_se_mux.h>
+#include <tb323fu_se_observe.h>
 #include <touch_nvt.h>
 #endif
 #include <kshim_mmu.h>
@@ -1521,6 +1522,11 @@ int kshim_main(
                          * every snapshot cell. The decoder diffs the two reads;
                          * an absent post record means an older runtime. */
                         (void)kshim_se_clock_export(blob);
+#if defined(CONFIG_KSHIM_TB323FU_SE_OBSERVE) && CONFIG_KSHIM_TB323FU_SE_OBSERVE
+                        /* Round 6c: what the engine itself reported while it
+                         * was clocked, with the poll counts that authorised it. */
+                        (void)kshim_se_observe_export(blob);
+#endif
                         (void)kshim_nvt_mmio_export_post(blob);
 #endif
 #endif

@@ -147,6 +147,35 @@ static inline uintptr_t kshim_g5_tlmm_io(uint32_t pin)
 #define KSHIM_G5_GCC_WRAP4_S0_HALT_HALTED   0x88004000U
 #define KSHIM_G5_GCC_WRAP4_S0_RCG_HALTED    0x80000000U
 
+/* --- The serial engine's own registers (spi@1a80000 = wrap4 SE0) ----------
+ * Offsets are upstream v7.3-rc4 include/linux/soc/qcom/geni-se.h (sha256
+ * 30f381b699634b240854f4a1f6f73f7418308f32255befbadbfd90f790e454a6) and
+ * drivers/spi/spi-geni-qcom.c (sha256 729cfb397367c028b4657fa7a213a6f9a71de8a9f89d7c9b54aa5187469aa73d).
+ * CrDK's DebugUartLib reads the same 0x68 with the same bits 15:8 protocol
+ * field (GEN_MSK(15, 8)), which is the independent cross-check that this
+ * engine speaks the QUPv3 register family at all. 层6c only *reads* these; the
+ * round that writes them is the one that drives the panel. */
+#define KSHIM_G5_SE_GENERAL_CFG      0x0010U
+#define KSHIM_G5_SE_GENI_STATUS      0x0040U
+#define KSHIM_G5_SE_CLK_CTRL_RO      0x0060U
+#define KSHIM_G5_SE_IF_DISABLE_RO    0x0064U
+#define KSHIM_G5_SE_FW_REVISION_RO   0x0068U   /* protocol field = bits 15:8 */
+#define KSHIM_G5_SE_SPI_CPHA         0x0224U
+#define KSHIM_G5_SE_SPI_CPOL         0x0230U
+#define KSHIM_G5_SE_DMA_MODE_EN      0x0258U   /* 0 == FIFO/PIO, 1 == DMA    */
+#define KSHIM_G5_SE_SPI_WORD_LEN     0x0268U   /* bits 9:0                   */
+#define KSHIM_G5_SE_M_CMD_CTRL       0x0604U   /* 0 == master idle           */
+#define KSHIM_G5_SE_M_IRQ_STATUS     0x0610U
+#define KSHIM_G5_SE_S_CMD_CTRL       0x0634U   /* 0 == secondary idle        */
+#define KSHIM_G5_SE_S_IRQ_STATUS     0x0640U
+#define KSHIM_G5_SE_TX_FIFO_STATUS   0x0800U
+#define KSHIM_G5_SE_RX_FIFO_STATUS   0x0804U   /* bits 4:0 = words in RX FIFO */
+#define KSHIM_G5_SE_FW_PROTOCOL_MSK  0xFF00U
+#define KSHIM_G5_SE_FW_PROTOCOL_SHFT 8U
+/* Everything 层6c reads has to fit the window the device tree declares; the
+ * largest offset in the list is 0x804 and this board declares 0x4000. */
+#define KSHIM_G5_SE_OBS_HIGHEST_OFF  0x0804U
+
 static inline uint32_t kshim_g5_gcc_vote_mask(uint32_t bit)
 {
     return 1U << bit;

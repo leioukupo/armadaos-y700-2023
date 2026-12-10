@@ -229,6 +229,43 @@ def decode_se_clock():
     return None
 
 
+# --- 层6c: 引擎自己的格子（kshim,se-obs-v1）---------------------------
+# version, flags, se_base HI/LO, polls_at_ack, polls_at_release, halt_at_read,
+# reads, then `reads` (offset, value) pairs. Names mirror SeObs[] in
+# src/dt/tb323fu_se_observe.c, which mirrors upstream
+# include/linux/soc/qcom/geni-se.h + drivers/spi/spi-geni-qcom.c.
+SE_OBS_NAMES = {
+    0x0010: "gen_cfg", 0x0040: "status", 0x0060: "clk_ro", 0x0064: "ifdis_ro",
+    0x0068: "fw_rev", 0x0224: "spi_cpha", 0x0230: "spi_cpol", 0x0258: "dma_mode",
+    0x0268: "spi_wlen", 0x0604: "m_cmd", 0x0610: "m_irq", 0x0634: "s_cmd",
+    0x0640: "s_irq", 0x0800: "tx_fifo", 0x0804: "rx_fifo",
+}
+SE_OBS_FLAGS = ["clock_claimed_by_us", "branch_running_at_read", "no_reads", "bad_se"]
+
+
+def decode_se_obs():
+    blob = read_property("kshim,se-obs-v1")
+    if blob is None:
+        return None
+    if len(blob) < 8 * 4:
+        return {"present": False, "reason": "%d bytes, expected >= 32" % len(blob)}
+    head = struct.unpack(">8I", blob[:32])
+    count = head[7]
+    need = (8 + 2 * count) * 4
+    if len(blob) < need:
+        return {"present": False,
+                "reason": "%d bytes for %d entries, expected %d" % (len(blob), count, need)}
+    cells = struct.unpack(">%dI" % (8 + 2 * count), blob[:need])
+    entries = [{"offset": cells[8 + 2 * i], "value": cells[9 + 2 * i],
+                "name": SE_OBS_NAMES.get(cells[8 + 2 * i], "?")} for i in range(count)]
+    return {"present": True, "version": head[0], "flags": head[1],
+            "flag_names": [n for i, n in enumerate(SE_OBS_FLAGS) if head[1] & (1 << i)],
+            "se_base": (head[2] << 32) | head[3],
+            "polls_at_ack": head[4], "polls_at_release": head[5],
+            "halt_at_read": head[6], "reads": count, "entries": entries,
+            "by_offset": dict((e["offset"], e["value"]) for e in entries)}
+
+
 def mmio_diff(pre, post):
     """Which cells the write rounds left changed -- from two independent reads."""
     if not pre or not pre.get("present") or not post or not post.get("present"):
@@ -286,6 +323,8 @@ def main():
     se_clock = decode_se_clock()
     result["mmio"], result["mmio_post"] = mmio, mmio_post
     result["mux"], result["se_clock"] = mux, se_clock
+    se_obs = decode_se_obs()
+    result["se_obs"] = se_obs
     result["left_behind"] = mmio_diff(mmio, mmio_post)
     if args.json:
         print(json.dumps(result, indent=2, ensure_ascii=False))
@@ -409,6 +448,35 @@ def main():
             print("  NOTE: v1 polled its own vote bit (bit%u) in the halt register -- 层6b "
                   "showed that bit never moves there; only a v2 runtime answers with bit31."
                   % se_clock["bit"])
+
+    if se_obs is None:
+        line("SE snapshot", "absent (this runtime predates 层6c)")
+    elif not se_obs.get("present", True):
+        line("SE snapshot", "malformed: %s" % se_obs["reason"])
+    else:
+        print("\nInside the serial engine, read while it was clocked (层6c): se_base=%#x "
+              "flags=%s halt=%08x polls(ack/release)=%s/%s reads=%u"
+              % (se_obs["se_base"], ",".join(se_obs["flag_names"]) or "none",
+                 se_obs["halt_at_read"],
+                 str(se_obs["polls_at_ack"]) if se_obs["polls_at_ack"] != NO_POLL else "never",
+                 str(se_obs["polls_at_release"]) if se_obs["polls_at_release"] != NO_POLL else "never",
+                 se_obs["reads"]))
+        for entry in se_obs["entries"]:
+            note = ""
+            if entry["offset"] == 0x68:
+                note = "  protocol=%u%s" % ((entry["value"] >> 8) & 0xFF,
+                                            " (QUPv3 family)" if ((entry["value"] >> 8) & 0xFF) == 3 else "")
+            elif entry["offset"] == 0x258:
+                note = "  %s" % ("DMA attached -- PIO path must detach it first"
+                                 if entry["value"] & 1 else "FIFO/PIO mode")
+            elif entry["offset"] in (0x604, 0x634):
+                note = "  %s" % ("idle" if entry["value"] == 0 else "COMMAND STILL RUNNING?")
+            elif entry["offset"] == 0x804:
+                note = "  rx_words=%u" % (entry["value"] & 0x1F)
+            elif entry["offset"] in (0x224, 0x230):
+                note = "  mode=%s" % ("0" if entry["value"] == 0 else "%#x" % entry["value"])
+            print("    +0x%04x %-9s = %08x%s" % (entry["offset"], entry["name"],
+                                                 entry["value"], note))
 
     if mmio_post is None:
         line("post re-read", "absent (this runtime predates 层6b)")
